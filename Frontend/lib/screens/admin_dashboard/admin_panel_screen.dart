@@ -100,7 +100,6 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
   final List<Map<String, String>> availablePages = [
     {'title': 'Dashboard', 'route': '/admin'},
     {'title': 'Client Onboarding', 'route': '/client-history'},
-    {'title': 'BDOP Clients', 'route': '/bdop-clients'},
     {'title': 'Client Credentials', 'route': '/client-credentials'},
     {'title': 'Packages', 'route': '/packages'},
     {'title': 'Quotations', 'route': '/quotations'},
@@ -119,7 +118,6 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
   final List<Map<String, String>> adminPages = [
     {'title': 'Dashboard', 'route': '/admin'},
     {'title': 'Client Onboarding', 'route': '/client-history'},
-    {'title': 'BDOP Clients', 'route': '/bdop-clients'},
     {'title': 'Client Credentials', 'route': '/client-credentials'},
     {'title': 'Packages', 'route': '/packages'},
     {'title': 'Quotations', 'route': '/quotations'},
