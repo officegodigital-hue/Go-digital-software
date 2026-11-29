@@ -16,7 +16,6 @@
 // - Alerts preserved
 
 import 'dart:convert';
-import 'package:godigital_portal/widgets/employee_performance.dart';
 
 import 'package:flutter/material.dart';
 import 'package:godigital_portal/services/authenticated_http.dart' as http;
@@ -195,7 +194,7 @@ class _AdminDashboardState extends State<AdminDashboard>
         http
             .get(
               Uri.parse(
-                '$_baseUrl/workspace-tasks/performance/overview',
+                '$_baseUrl/performance/overview?mode=daily&date=$today',
               ),
               headers: headers,
             )
@@ -289,9 +288,16 @@ class _AdminDashboardState extends State<AdminDashboard>
         );
 
         if (employees.isNotEmpty) {
-          final data = body['data'];
-          final team = data is Map ? data['team'] : null;
-          _avgPerformance = _toDouble(team is Map ? team['avgScore'] : null);
+          final totalScore = employees.fold<num>(
+            0,
+            (sum, employee) {
+              return sum + _toDouble(
+                employee['performancePct'],
+              );
+            },
+          );
+
+          _avgPerformance = totalScore / employees.length;
 
           _totalPendingTasks = employees.fold<int>(
             0,
@@ -307,9 +313,7 @@ class _AdminDashboardState extends State<AdminDashboard>
             },
           );
 
-          final sorted = employees
-              .where((employee) => employee['performanceGrade'] != 'No Activity')
-              .toList();
+          final sorted = [...employees];
 
           sorted.sort(
             (a, b) {
@@ -641,6 +645,13 @@ class _AdminDashboardState extends State<AdminDashboard>
   static const Map<String, List<_NavTile>> _navGroups = {
     'Clients': [
       _NavTile(
+        'BDOP Clients',
+        'Client workflow & updates',
+        Icons.groups_rounded,
+        Color(0xFF0757D5),
+        '/bdop-clients',
+      ),
+      _NavTile(
         'Client History',
         'Past activity & records',
         Icons.history_rounded,
@@ -765,6 +776,7 @@ class _AdminDashboardState extends State<AdminDashboard>
  static const List<String> _controllableRoutes = [
   '/admin',
   '/client-history',
+  '/bdop-clients',
   '/client-credentials',
   '/packages',
   '/quotations',
@@ -1049,7 +1061,6 @@ class _AdminDashboardState extends State<AdminDashboard>
               iconColor: const Color(0xFF93C5FD),
               text: 'LIVE DASHBOARD',
             ),
-            const EmployeePerformanceButton(),
           ],
         ),
 

@@ -81,6 +81,7 @@ class _AccessMasterScreenState extends State<AccessMasterScreen> {
       return [
         {'key': '/admin', 'title': 'Dashboard'},
         {'key': '/client-history', 'title': 'Client Onboarding'},
+        {'key': '/bdop-clients', 'title': 'BDOP Clients'},
         {'key': '/client-credentials', 'title': 'Client Credentials'},
         {'key': '/packages', 'title': 'Packages'},
         {'key': '/quotations', 'title': 'Quotations'},

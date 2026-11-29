@@ -27,6 +27,7 @@ import 'package:godigital_portal/screens/admin_dashboard/client_history_screen.d
 import 'package:godigital_portal/screens/admin_dashboard/emergency_broadcast_page.dart';
 
 import 'package:godigital_portal/screens/admin_dashboard/client_credentials_screen.dart';
+import 'package:godigital_portal/screens/admin_dashboard/bdop_clients_screen.dart';
 
 import 'package:godigital_portal/screens/admin_dashboard/packages.dart';
 import 'package:godigital_portal/screens/admin_dashboard/quotations.dart';
@@ -155,6 +156,8 @@ class MyApp extends StatelessWidget {
           },
           '/client-history': (context) =>
               const AdminGuard(child: ClientHistoryScreen()),
+          '/bdop-clients': (context) =>
+              const AdminGuard(child: BdopClientsScreen()),
           // '/quotation': (context) =>
           //     const AdminGuard(child: PackageQuotationAdmin()),
           '/packages': (context) =>

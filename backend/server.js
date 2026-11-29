@@ -136,6 +136,8 @@ cron.schedule('0 0 * * *', async () => {
 const employeeRoutes = require('./routes/employees');
 const timingRoutes    = require('./routes/timings'); 
 const clientRoutes     = require('./routes/clients');        
+const bdopClientRoutes = require('./routes/bdopClients');
+const { syncBdopClients } = require('./lib/bdopSync');
 const credentialRoutes = require('./routes/credentials'); 
 const packageRoutes    = require('./routes/packages');   
 const quotationRoutes  = require('./routes/quotations');
@@ -236,20 +238,9 @@ const { runReminders } = require('./jobs/attendance-chat');
 cron.schedule('* * * * *', () => runReminders(io));
 
 // Meeting tracking: close organizer-started sessions at their scheduled end.
-// Runs every 30s (was every 5s). Session end times are recorded from each
-// meeting's scheduled end_at, not "now", so a slightly later sweep does not
-// change the tracked duration — it only trims constant DB/CPU load ~6x.
 const { runMeetingScheduler } = require('./jobs/meeting-scheduler');
-cron.schedule('*/30 * * * * *', () => runMeetingScheduler(io));
+cron.schedule('*/5 * * * * *', () => runMeetingScheduler(io));
 runMeetingScheduler(io);
-
-// Performance: make sure the hot read paths (Employee Workspace, Task Review,
-// live tracking, meeting sweep) have their indexes. Idempotent and online, so
-// it is safe to run on every boot. Without these the frequent JOINs do
-// full-table scans, which is the usual cause of high CPU / slow page loads.
-require('./lib/ensureIndexes')
-  .ensureIndexesOnce()
-  .catch((err) => console.error('ensureIndexes failed:', err.message));
 
 push.attachIo(io); // chat + group socket messages also go to phones as push
 
@@ -312,6 +303,11 @@ app.use('/api/employees', employeeRoutes);
 app.use('/api/role-sops', require('./routes/roleSops'));
 app.use('/api/timings', timingRoutes);
 app.use('/api/clients', clientRoutes);
+app.use('/api/bdop-clients', bdopClientRoutes);
+// Incremental poll; the service skips safely until both integration variables are set.
+cron.schedule('*/10 * * * *', () => {
+  syncBdopClients().catch(() => console.error('BDOP client sync failed; will retry next poll.'));
+});
 app.use('/api/credentials', credentialRoutes);
 // Client credential history
 app.use(
