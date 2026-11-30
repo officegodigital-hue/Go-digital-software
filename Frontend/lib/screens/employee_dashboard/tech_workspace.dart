@@ -482,7 +482,11 @@ class _ProjectsList extends StatelessWidget {
       load: () => api.get('/projects'),
       builder: (context, data, reload) {
         final projects = _maps(data['data']);
-        final canAdd = data['admin'] == true;
+        final canEdit = data['admin'] == true;
+        // The server is the source of truth for this permission. This keeps the
+        // employee UI and API access aligned for the two approved roles.
+        final canCreate = data['can_create_projects'] == true;
+        final showQuickWork = !admin && data['can_quick_work'] == true;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -532,7 +536,30 @@ class _ProjectsList extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (canAdd)
+                  if (showQuickWork)
+                    Wrap(spacing: 8, runSpacing: 8, children: [
+                      for (final item in const [('Meeting', 'MEETING', Icons.groups_rounded), ('Additional work', 'ADDITIONAL_WORK', Icons.add_task_rounded)])
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: _blue),
+                          onPressed: () async {
+                            final existing = projects.where((p) =>
+                                _s(p['project_type']) == item.$2 &&
+                                _s(p['created_by']).trim().toLowerCase() == api.me.trim().toLowerCase() &&
+                                _s(p['status']) != 'COMPLETED').toList();
+                            if (existing.isNotEmpty) {
+                              onOpen(_i(existing.first['id']));
+                              return;
+                            }
+                            final id = await showDialog<int>(context: context, barrierDismissible: false,
+                                builder: (_) => _QuickWorkDialog(api: api, type: item.$2));
+                            if (id != null) { reload(); onOpen(id); }
+                          },
+                          icon: Icon(item.$3),
+                          label: Text(item.$1, style: const TextStyle(fontWeight: FontWeight.w800)),
+                        ),
+                    ]),
+                  if (showQuickWork) const SizedBox(width: 8),
+                  if (canCreate)
                     FilledButton.icon(
                       style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: _blue),
                       onPressed: () async {
@@ -593,16 +620,19 @@ class _ProjectsList extends StatelessWidget {
                             mainAxisExtent: 286,
                           ),
                           itemCount: projects.length,
-                          itemBuilder: (context, i) => _projectCard(context, projects[i], canAdd, () => onOpen(_i(projects[i]['id'])), () async {
-                            if (await showDialog<bool>(
-                                  context: context,
-                                  barrierDismissible: false,
-                                  builder: (_) => _ProjectEditor(api: api, project: projects[i]),
-                                ) ==
-                                true) {
-                              reload();
-                            }
-                          }),
+                          itemBuilder: (context, i) {
+                            final project = projects[i];
+                            return _projectCard(context, project, canEdit, () => onOpen(_i(project['id'])), () async {
+                              if (await showDialog<bool>(
+                                    context: context,
+                                    barrierDismissible: false,
+                                    builder: (_) => _ProjectEditor(api: api, project: project),
+                                  ) ==
+                                  true) {
+                                reload();
+                              }
+                            });
+                          },
                         );
                       },
                     ),
@@ -612,6 +642,43 @@ class _ProjectsList extends StatelessWidget {
       },
     );
   }
+
+  Widget _quickWorkCard(
+    BuildContext context, {
+    required String title,
+    required String description,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onStart,
+  }) => Container(
+        padding: const EdgeInsets.all(18),
+        decoration: _surface(border: color.withValues(alpha: 0.35), radius: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(13)),
+              child: Icon(icon, color: color, size: 24),
+            ),
+            const SizedBox(height: 16),
+            Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: _ink)),
+            const SizedBox(height: 7),
+            Text(description, style: const TextStyle(fontSize: 12.5, height: 1.4, color: _muted)),
+            const Spacer(),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: onStart,
+                style: FilledButton.styleFrom(backgroundColor: color, minimumSize: const Size.fromHeight(40)),
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: Text('Start $title', style: const TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ),
+          ],
+        ),
+      );
 
   Widget _projectCard(BuildContext context, Map<String, dynamic> p, bool canEdit, VoidCallback onOpen, VoidCallback onEdit) {
     final counts = Map<String, dynamic>.from(p['counts'] as Map? ?? {});
@@ -1027,6 +1094,142 @@ class _ProjectEditorState extends State<_ProjectEditor> {
   }
 }
 
+/// Lightweight employee entry point for the two non-client-project work types.
+/// The API creates a private one-person project and returns its workspace id.
+class _QuickWorkDialog extends StatefulWidget {
+  final _Api api;
+  final String type;
+  const _QuickWorkDialog({required this.api, required this.type});
+
+  @override
+  State<_QuickWorkDialog> createState() => _QuickWorkDialogState();
+}
+
+class _QuickWorkDialogState extends State<_QuickWorkDialog> {
+  final _name = TextEditingController();
+  final _details = TextEditingController();
+  DateTime _date = DateTime.now();
+  int? _projectId;
+  int? _taskId;
+  bool _saving = false;
+  String? _error;
+
+  bool get _meeting => widget.type == 'MEETING';
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _details.dispose();
+    super.dispose();
+  }
+
+  Future<void> _start() async {
+    final value = _name.text.trim();
+    if (value.isEmpty) {
+      setState(() => _error = _meeting ? 'Enter the client name' : 'Enter the work name');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      if (_taskId == null) {
+        final result = await widget.api.post('/quick-work', {
+          'type': widget.type, 'name': value, 'details': _details.text.trim(), 'date': _iso(_date),
+        });
+        final data = Map<String, dynamic>.from(result['data'] as Map? ?? {});
+        _projectId = _i(data['id']);
+        _taskId = _i(data['task_id']);
+      }
+      try {
+        await widget.api.post('/tasks/$_taskId/start');
+      } on TechApiException catch (e) {
+        if (e.code != 'AUTO_HOLD_REASON_REQUIRED') rethrow;
+        if (!mounted) return;
+        final running = (e.body['running'] as List? ?? []).map((r) => '${(r as Map)['title']}').join(', ');
+        final reason = await _askReason(context, 'Put the running task on hold?',
+            '${running.isEmpty ? 'Your running task' : running} will be put on hold. Why?');
+        if (reason == null) {
+          if (mounted) setState(() { _saving = false; _error = 'Task saved. Provide a hold reason to start it, or open it from the project.'; });
+          return;
+        }
+        await widget.api.post('/tasks/$_taskId/start', {'auto_hold_reason': reason});
+      }
+      if (mounted) Navigator.pop(context, _projectId);
+    } catch (e) {
+      if (mounted) setState(() {
+        _saving = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(_meeting ? 'Start meeting' : 'Start additional work',
+            style: const TextStyle(fontWeight: FontWeight.w900)),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _meeting
+                    ? 'A personal meeting workspace will be created for this client.'
+                    : 'A personal workspace will be created for this additional work.',
+                style: const TextStyle(color: _muted, fontSize: 12.5),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _name,
+                enabled: _taskId == null,
+                autofocus: true,
+                onSubmitted: (_) => _saving ? null : _start(),
+                decoration: InputDecoration(
+                  labelText: _meeting ? 'Client name *' : 'Work name *',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _details,
+                enabled: _taskId == null,
+                minLines: 2,
+                maxLines: 4,
+                decoration: const InputDecoration(labelText: 'Details', border: OutlineInputBorder(), isDense: true),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _taskId != null ? null : () async {
+                  final selected = await showDatePicker(context: context, initialDate: _date,
+                      firstDate: DateTime(2020), lastDate: DateTime(2035));
+                  if (selected != null && mounted) setState(() => _date = selected);
+                },
+                icon: const Icon(Icons.calendar_month_rounded),
+                label: Text('Date: ${_day(_iso(_date))}'),
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(_error!, style: const TextStyle(color: _red, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton.icon(
+            onPressed: _saving ? null : _start,
+            icon: const Icon(Icons.play_arrow_rounded),
+            label: Text(_saving ? 'Starting…' : 'Start'),
+          ),
+        ],
+      );
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Project workspace
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1049,15 +1252,15 @@ class _ProjectView extends StatelessWidget {
         final reviewer = acc['admin'] == true || acc['incharge'] == true;
         final counts = Map<String, dynamic>.from(p['counts'] as Map? ?? {});
         final tabs = <(String, IconData)>[
-          ('Overview', Icons.dashboard_rounded),
           ('Daily Tasks', Icons.checklist_rounded),
           ('Corrections', Icons.replay_circle_filled_rounded),
           if (reviewer) ('Review', Icons.fact_check_rounded),
           ('Live Tracking', Icons.timer_rounded),
-          ('History', Icons.history_rounded),
+          ('Project Details', Icons.dashboard_rounded),
         ];
         return DefaultTabController(
           length: tabs.length,
+          initialIndex: 0,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1151,12 +1354,11 @@ class _ProjectView extends StatelessWidget {
               Expanded(
                 child: TabBarView(
                   children: [
-                    _OverviewTab(project: p),
                     _DailyTab(api: api, project: p, tick: tick),
                     _CorrectionsTab(api: api, project: p, tick: tick),
                     if (reviewer) _ReviewTab(api: api, project: p, tick: tick),
                     _LiveTab(api: api, project: p, tick: tick),
-                    _HistoryTab(api: api, project: p, tick: tick),
+                    _OverviewTab(project: p, api: api, tick: tick),
                   ],
                 ),
               ),
@@ -1171,7 +1373,9 @@ class _ProjectView extends StatelessWidget {
 // ── Overview ─────────────────────────────────────────────────────────────────
 class _OverviewTab extends StatelessWidget {
   final Map<String, dynamic> project;
-  const _OverviewTab({required this.project});
+  final _Api api;
+  final ValueNotifier<int> tick;
+  const _OverviewTab({required this.project, required this.api, required this.tick});
 
   @override
   Widget build(BuildContext context) {
@@ -1277,6 +1481,23 @@ class _OverviewTab extends StatelessWidget {
             ],
           ]),
         ),
+        const SizedBox(height: 12),
+        _Loader(
+          tick: tick,
+          load: () => api.get('/projects/${project['id']}/history'),
+          builder: (context, data, reload) {
+            final rows = _maps(data['data']);
+            return Container(
+              padding: const EdgeInsets.all(16),
+              decoration: _surface(radius: 14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _sectionHeader(Icons.history_rounded, 'ACTIVITY TIMELINE'),
+                if (rows.isEmpty) const Text('No activity yet.')
+                else for (final h in rows) _historyTile(h, showTask: true),
+              ]),
+            );
+          },
+        ),
       ],
     );
   }
@@ -1346,7 +1567,6 @@ class _DailyTabState extends State<_DailyTab> {
                 icon: const Icon(Icons.chevron_right_rounded),
               ),
               if (!isToday && _scope != 'open') TextButton(onPressed: () => setState(() => _date = DateTime.now()), child: const Text('Today')),
-              if (_manager)
                 for (final s in const [('all', 'Team'), ('mine', 'My tasks'), ('open', 'All open')])
                   ChoiceChip(label: Text(s.$2), selected: _scope == s.$1, onSelected: (_) => setState(() => _scope = s.$1)),
               FilledButton.icon(
@@ -2016,6 +2236,7 @@ Future<bool> _taskForm(
   final manager = acc['admin'] == true || acc['incharge'] == true;
   final members = _maps(project['members']);
   final tags = (project['tags'] as List? ?? []).map((e) => '$e').toList();
+  final isMeeting = _s(project['project_type']) == 'MEETING';
   final title = TextEditingController(text: existing == null ? '' : _s(existing['title']));
   final details = TextEditingController(text: existing == null ? '' : _s(existing['details']));
   var tag = existing == null ? (tags.isEmpty ? 'Other' : tags.first) : (_s(existing['tag']).isEmpty ? 'Other' : _s(existing['tag']));
@@ -2053,7 +2274,7 @@ Future<bool> _taskForm(
                 ),
                 const SizedBox(height: 8),
                 Row(children: [
-                  Expanded(
+                  if (!isMeeting) Expanded(
                     child: DropdownButtonFormField<String>(
                       initialValue: tag,
                       decoration: const InputDecoration(labelText: 'Tag', border: OutlineInputBorder(), isDense: true),
@@ -2061,7 +2282,7 @@ Future<bool> _taskForm(
                       onChanged: (v) => set(() => tag = v ?? tag),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  if (!isMeeting) const SizedBox(width: 10),
                   OutlinedButton.icon(
                     onPressed: () async {
                       final d = await showDatePicker(context: ctx, initialDate: day, firstDate: DateTime(2020), lastDate: DateTime(2035));
@@ -2102,7 +2323,7 @@ Future<bool> _taskForm(
               final body = {
                 'title': title.text.trim(),
                 'details': details.text.trim(),
-                'tag': tag,
+                'tag': isMeeting ? (existing == null ? 'Other' : _s(existing['tag'])) : tag,
                 'task_date': _iso(day),
                 if (manager && assignee != null) 'assigned_to_id': assignee,
               };

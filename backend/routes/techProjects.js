@@ -35,6 +35,7 @@ const PROJECT_STATUSES = ['PLANNING', 'ACTIVE', 'ON HOLD', 'COMPLETED'];
 const norm = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 const str = (v) => String(v ?? '').trim();
 const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+const PROJECT_CREATOR_ROLES = new Set(['software developer', 'security consultant']);
 
 // ── schema ───────────────────────────────────────────────────────────────────
 let schemaReady = null;
@@ -55,6 +56,12 @@ function ensureSchema() {
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       )`);
+      // Existing installations predate project_type. Keep this migration
+      // idempotent so the new quick-work cards work with old databases too.
+      const [projectColumns] = await db.query("SHOW COLUMNS FROM tech_projects LIKE 'project_type'");
+      if (!projectColumns.length) {
+        await db.query("ALTER TABLE tech_projects ADD COLUMN project_type VARCHAR(40) NOT NULL DEFAULT 'PROJECT' AFTER description");
+      }
       await db.query(`CREATE TABLE IF NOT EXISTS tech_project_members (
         id INT AUTO_INCREMENT PRIMARY KEY,
         project_id INT NOT NULL,
@@ -155,6 +162,11 @@ async function isAdmin(req, name) {
   return rows.length > 0;
 }
 
+async function canCreateProjects(req, name) {
+  if (await isAdmin(req, name)) return true;
+  return PROJECT_CREATOR_ROLES.has(norm(req.user?.role));
+}
+
 async function accessFor(req, projectId) {
   const me = actor(req);
   const admin = await isAdmin(req, me);
@@ -166,7 +178,7 @@ async function accessFor(req, projectId) {
   return { me, admin, member: member || null, incharge: Boolean(member && Number(member.is_incharge) === 1) };
 }
 
-const PROJECT_SQL = `SELECT id, name, client_name, description,
+const PROJECT_SQL = `SELECT id, name, client_name, description, project_type,
   DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date,
   DATE_FORMAT(target_date, '%Y-%m-%d') AS target_date,
   status, incharge_id, incharge_name, created_by FROM tech_projects`;
@@ -389,6 +401,9 @@ async function needProject(req, res, id) {
 // ── people (team picker) ─────────────────────────────────────────────────────
 router.get('/people', async (req, res) => {
   try {
+    if (!(await canCreateProjects(req, actor(req)))) {
+      return res.status(403).json({ success: false, message: 'You do not have permission to create projects' });
+    }
     const [rows] = await db.query(
       `SELECT id, full_name, role FROM employee_users
        WHERE (is_active = 1 OR is_active IS NULL)
@@ -421,7 +436,13 @@ router.get('/projects', async (req, res) => {
         [me],
       );
     }
-    return res.json({ success: true, admin, data: await shapeProjects(rows) });
+    return res.json({
+      success: true,
+      admin,
+      can_create_projects: await canCreateProjects(req, me),
+      can_quick_work: PROJECT_CREATOR_ROLES.has(norm(req.user?.role)),
+      data: await shapeProjects(rows),
+    });
   } catch (err) {
     console.error('GET /tech-projects/projects ERROR:', err.message);
     return res.status(500).json({ success: false, message: err.message });
@@ -484,7 +505,9 @@ function projectBody(req) {
 router.post('/projects', async (req, res) => {
   const me = actor(req);
   try {
-    if (!(await isAdmin(req, me))) return res.status(403).json({ success: false, message: 'Only admin can create projects' });
+    if (!(await canCreateProjects(req, me))) {
+      return res.status(403).json({ success: false, message: 'Only admin, Software Developers, or Security Consultants can create projects' });
+    }
     const p = projectBody(req);
     if (!p.name) return res.status(400).json({ success: false, message: 'Enter the project name' });
     if (!p.members.length) return res.status(400).json({ success: false, message: 'Add at least one team member' });
@@ -502,6 +525,57 @@ router.post('/projects', async (req, res) => {
     return res.status(201).json({ success: true, message: 'Project created', data: { id: ins.insertId } });
   } catch (err) {
     console.error('POST /tech-projects/projects ERROR:', err.message);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Employee-only quick entries from Tech Workspace. They create a project where
+// the creator is the sole member and in-charge, then the app opens it so the
+// employee can add and start their daily work immediately.
+router.post('/quick-work', async (req, res) => {
+  const me = actor(req);
+  try {
+    if (!PROJECT_CREATOR_ROLES.has(norm(req.user?.role))) {
+      return res.status(403).json({ success: false, message: 'Only Software Developers and Security Consultants can add quick work' });
+    }
+    const type = str(req.body?.type).toUpperCase();
+    const workName = str(req.body?.name).slice(0, 255);
+    const details = str(req.body?.details);
+    const date = str(req.body?.date);
+    if (!['MEETING', 'ADDITIONAL_WORK'].includes(type)) {
+      return res.status(400).json({ success: false, message: 'Choose Meeting or Additional Work' });
+    }
+    if (!workName) return res.status(400).json({ success: false, message: type === 'MEETING' ? 'Enter the client name' : 'Enter the work name' });
+    if (!isDay(date)) return res.status(400).json({ success: false, message: 'Choose a date' });
+
+    const label = type === 'MEETING' ? 'Meeting' : 'Additional work';
+    const [[existing]] = await db.query(
+      `SELECT p.id FROM tech_projects p JOIN tech_project_members m ON m.project_id = p.id
+       WHERE p.project_type = ? AND m.employee_id = ? AND LOWER(TRIM(p.created_by)) = LOWER(TRIM(?))
+         AND p.status <> 'COMPLETED' ORDER BY p.id LIMIT 1`,
+      [type, Number(req.user?.id), me],
+    );
+    let projectId = existing?.id;
+    if (!projectId) {
+      const [ins] = await db.query(
+        `INSERT INTO tech_projects (name, client_name, description, project_type, start_date, status, created_by)
+         VALUES (?, NULL, NULL, ?, ?, 'ACTIVE', ?)`,
+        [label, type, date, me],
+      );
+      projectId = ins.insertId;
+      await syncMembers(projectId, [Number(req.user?.id)], Number(req.user?.id), me);
+      await history(projectId, null, 'PROJECT_CREATED', me, label);
+    }
+    const [task] = await db.query(
+      `INSERT INTO tech_tasks (project_id, kind, task_date, title, details, tag, assigned_to_id, assigned_to_name, added_by_name, added_by_role, status)
+       VALUES (?, 'TASK', ?, ?, ?, 'Other', ?, ?, ?, 'In-charge', 'ADDED')`,
+      [projectId, date, `${label} · ${workName}`.slice(0, 250), details || null, Number(req.user?.id), me, me],
+    );
+    await history(projectId, task.insertId, 'TASK_ADDED', me, `${label}: ${workName}`);
+    emit(req, { type: 'TECH_PROJECT', projectId });
+    return res.status(201).json({ success: true, message: `${label} added`, data: { id: projectId, task_id: task.insertId } });
+  } catch (err) {
+    console.error('POST /tech-projects/quick-work ERROR:', err.message);
     return res.status(500).json({ success: false, message: err.message });
   }
 });
@@ -560,9 +634,8 @@ router.get('/projects/:id/tasks', async (req, res) => {
     const ctx = await needProject(req, res, Number(req.params.id));
     if (!ctx) return undefined;
     const { acc } = ctx;
-    const manager = acc.admin || acc.incharge;
     let scope = str(req.query.scope) || 'mine';
-    if (!manager) scope = 'mine';
+    if (!['mine', 'all', 'open'].includes(scope)) scope = 'mine';
     const params = [ctx.project.id];
     let where = "WHERE t.project_id = ? AND t.kind = 'TASK'";
     if (scope === 'open') {
