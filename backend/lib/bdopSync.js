@@ -27,9 +27,14 @@ async function ensureBdopSchema(pool = db) {
     business_name VARCHAR(255) NOT NULL,
     contact_person VARCHAR(255) NULL, phone VARCHAR(80) NULL,
     email VARCHAR(255) NULL, website VARCHAR(1024) NULL, industry VARCHAR(255) NULL,
+    bdop_business_id VARCHAR(20) NULL,
     source VARCHAR(64) NOT NULL, bdop_status VARCHAR(64) NOT NULL,
     is_active TINYINT(1) NOT NULL, source_created_at DATETIME(3) NOT NULL,
     source_updated_at DATETIME(3) NOT NULL, synced_at DATETIME(3) NOT NULL,
+    has_logged_in TINYINT(1) NOT NULL DEFAULT 0,
+    has_public_audit TINYINT(1) NOT NULL DEFAULT 0,
+    has_connected_account TINYINT(1) NOT NULL DEFAULT 0,
+    has_downloaded_report TINYINT(1) NOT NULL DEFAULT 0,
     UNIQUE KEY uq_bdop_external_id (bdop_client_id)
   )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS bdop_sync_state (
@@ -37,6 +42,18 @@ async function ensureBdopSchema(pool = db) {
     last_success_at DATETIME(3) NULL
   )`);
   await pool.query('INSERT IGNORE INTO bdop_sync_state (id) VALUES (1)');
+  const [sourceColumns] = await pool.query(`SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bdop_source_clients'`);
+  const sourceColumnNames = new Set(sourceColumns.map((column) => column.COLUMN_NAME));
+  const sourceAdditions = [
+    ['bdop_business_id', 'VARCHAR(20) NULL'],
+    ['has_logged_in', 'TINYINT(1) NOT NULL DEFAULT 0'],
+    ['has_public_audit', 'TINYINT(1) NOT NULL DEFAULT 0'],
+    ['has_connected_account', 'TINYINT(1) NOT NULL DEFAULT 0'],
+    ['has_downloaded_report', 'TINYINT(1) NOT NULL DEFAULT 0'],
+  ];
+  for (const [name, definition] of sourceAdditions) {
+    if (sourceColumns.length && !sourceColumnNames.has(name)) await pool.query(`ALTER TABLE bdop_source_clients ADD COLUMN ${name} ${definition}`);
+  }
   const [columns] = await pool.query(`SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bdop_client_workflows'`);
   if (columns.length && !columns.some((c) => c.COLUMN_NAME === 'bdop_client_id')) {
     await pool.query('ALTER TABLE bdop_client_workflows ADD COLUMN bdop_client_id VARCHAR(20) NULL, ADD UNIQUE KEY uq_workflow_bdop_id (bdop_client_id)');
@@ -50,16 +67,9 @@ async function syncBdopClients({ pool = db, fetchPage = globalThis.fetch, baseUr
   running = true;
   try {
     await ensureBdopSchema(pool);
-    const [[state]] = await pool.query('SELECT checkpoint FROM bdop_sync_state WHERE id=1');
-    const checkpoint = state?.checkpoint ? new Date(state.checkpoint).toISOString() : null;
-    let cursor = null, pages = 0, count = 0, newest = state?.checkpoint ? new Date(state.checkpoint) : null;
-    const seen = new Set();
-    do {
+    let count = 0;
+    {
       const url = new URL('/api/integrations/taskmaster/clients', baseUrl);
-      url.searchParams.set('limit', '100');
-      url.searchParams.set('includeArchived', 'true');
-      if (checkpoint) url.searchParams.set('updatedSince', checkpoint);
-      if (cursor) url.searchParams.set('cursor', cursor);
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 15000);
       let response;
@@ -68,35 +78,28 @@ async function syncBdopClients({ pool = db, fetchPage = globalThis.fetch, baseUr
       if (!response.ok) throw new Error(`BDOP request failed (${response.status})`);
       let body;
       try { body = await response.json(); } catch (_) { throw new Error('BDOP returned invalid JSON'); }
-      if (body?.success !== true || !Array.isArray(body.data) || !body.page || !Object.hasOwn(body.page, 'nextCursor')) throw new Error('BDOP response is malformed');
+      if (body?.success !== true || !Array.isArray(body.data)) throw new Error('BDOP response is malformed');
       const records = body.data.map((item) => {
         const id = requiredId(item.bdopClientId);
+        const businessId = item.bdopBusinessId == null ? null : requiredId(String(item.bdopBusinessId));
         const created = new Date(item.createdAt), updated = new Date(item.updatedAt);
         if (!item.businessName || !Number.isFinite(created.valueOf()) || !Number.isFinite(updated.valueOf()) || typeof item.status !== 'string') throw new Error('BDOP client record is malformed');
-        return { ...item, id, created, updated, active: item.status !== 'ARCHIVED' && item.isActive === true };
+        return { ...item, id, businessId, created, updated, active: item.status !== 'ARCHIVED' && item.isActive === true };
       });
-      const next = body.page.nextCursor;
-      if (next !== null && (typeof next !== 'string' || !next || seen.has(next))) throw new Error('BDOP cursor is malformed or repeated');
-      if (next) seen.add(next);
       const conn = await pool.getConnection();
       try {
         await conn.beginTransaction();
         for (const item of records) {
-          await conn.query(`INSERT INTO bdop_source_clients (bdop_client_id,business_name,contact_person,phone,email,website,industry,source,bdop_status,is_active,source_created_at,source_updated_at,synced_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NOW(3)) ON DUPLICATE KEY UPDATE business_name=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(business_name),business_name),contact_person=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(contact_person),contact_person),phone=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(phone),phone),email=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(email),email),website=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(website),website),industry=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(industry),industry),source=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(source),source),bdop_status=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(bdop_status),bdop_status),is_active=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(is_active),is_active),source_created_at=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(source_created_at),source_created_at),source_updated_at=GREATEST(source_updated_at,VALUES(source_updated_at)),synced_at=NOW(3)`,
-            [item.id,item.businessName,item.contactPerson ?? null,item.phone ?? null,item.email ?? null,item.website ?? null,item.industry ?? null,item.source ?? 'COMPANY',item.status,item.active ? 1 : 0,item.created,item.updated]);
+          await conn.query(`INSERT INTO bdop_source_clients (bdop_client_id,business_name,contact_person,phone,email,website,industry,bdop_business_id,source,bdop_status,is_active,source_created_at,source_updated_at,synced_at,has_logged_in,has_public_audit,has_connected_account,has_downloaded_report)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(3),?,?,?,?) ON DUPLICATE KEY UPDATE business_name=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(business_name),business_name),contact_person=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(contact_person),contact_person),phone=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(phone),phone),email=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(email),email),website=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(website),website),industry=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(industry),industry),bdop_business_id=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(bdop_business_id),bdop_business_id),source=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(source),source),bdop_status=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(bdop_status),bdop_status),is_active=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(is_active),is_active),has_logged_in=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_logged_in),has_logged_in),has_public_audit=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_public_audit),has_public_audit),has_connected_account=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_connected_account),has_connected_account),has_downloaded_report=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_downloaded_report),has_downloaded_report),source_created_at=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(source_created_at),source_created_at),source_updated_at=GREATEST(source_updated_at,VALUES(source_updated_at)),synced_at=NOW(3)`,
+            [item.id,item.businessName,item.contactPerson ?? null,item.phone ?? null,item.email ?? null,item.website ?? null,item.industry ?? null,item.businessId,item.source ?? 'COMPANY',item.status,item.active ? 1 : 0,item.created,item.updated,item.hasLoggedIn ? 1 : 0,item.hasPublicAudit ? 1 : 0,item.hasConnectedAccount ? 1 : 0,item.hasDownloadedReport ? 1 : 0]);
           await conn.query('INSERT IGNORE INTO bdop_client_workflows (bdop_client_id) VALUES (?)', [item.id]);
-          if (!newest || item.updated > newest) newest = item.updated;
           count++;
         }
         await conn.commit();
       } catch (error) { await conn.rollback(); throw error; } finally { conn.release(); }
-      cursor = next;
-      pages++;
-      if (pages > 10000) throw new Error('BDOP pagination exceeded safe limit');
-    } while (cursor !== null);
-    await pool.query('UPDATE bdop_sync_state SET checkpoint=?,last_success_at=NOW(3) WHERE id=1', [newest]);
-    return { success: true, pages, processed: count };
+    }
+    return { success: true, pages: 1, processed: count };
   } finally { running = false; }
 }
 

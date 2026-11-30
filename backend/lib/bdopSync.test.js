@@ -8,7 +8,7 @@ function harness(pages, checkpoint = null) {
   const conn = {
     beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release: () => {},
     query: async (sql, values) => {
-      if (sql.includes('INSERT INTO bdop_source_clients')) records.set(values[0], { active: values[9], status: values[8] });
+      if (sql.includes('INSERT INTO bdop_source_clients')) records.set(values[0], { businessId: values[7], active: values[10], status: values[9], loggedIn: values[13], publicAudit: values[14], connected: values[15], downloaded: values[16] });
       return [[]];
     },
   };
@@ -29,30 +29,31 @@ function harness(pages, checkpoint = null) {
   };
   return { pool, records, requests, fetchPage, checkpoint: () => saved };
 }
-const client = (id, status = 'ONBOARDED') => ({ bdopClientId: id, businessName: 'Sample', status, isActive: status !== 'ARCHIVED', source: 'COMPANY', createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z' });
+const client = (id, status = 'ONBOARDED') => ({ bdopClientId: id, bdopBusinessId: '8000000000000001', businessName: 'Sample', status, isActive: status !== 'ARCHIVED', source: 'COMPANY', hasLoggedIn: true, hasPublicAudit: true, hasConnectedAccount: true, hasDownloadedReport: true, createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z' });
 const page = (data, nextCursor = null) => ({ ok: true, json: async () => ({ success: true, data, page: { limit: 100, nextCursor } }) });
 const options = (h) => ({ pool: h.pool, fetchPage: h.fetchPage, baseUrl: 'https://bdop.example.test', token: 'test-only' });
 
-test('imports all pages using lossless string IDs and checkpoints at the end', async () => {
-  const h = harness([page([client('9007199254740993')], 'second'), page([client('9007199254740994')])]);
+test('imports the full bearer snapshot using lossless client and business IDs', async () => {
+  const h = harness([page([client('9007199254740993'), client('9007199254740994')])]);
   const result = await syncBdopClients(options(h));
   assert.equal(result.processed, 2);
   assert.deepEqual([...h.records.keys()], ['9007199254740993', '9007199254740994']);
-  assert.equal(h.requests[1].searchParams.get('cursor'), 'second');
-  assert.equal(h.checkpoint().toISOString(), '2026-11-02T00:00:00.000Z');
+  assert.equal(h.records.get('9007199254740993').businessId, '8000000000000001');
+  assert.equal(h.records.get('9007199254740993').loggedIn, 1);
+  assert.equal(h.requests[0].pathname, '/api/integrations/taskmaster/clients');
+  assert.equal(h.requests[0].search, '');
 });
 
-test('incremental request uses checkpoint and archives source without deleting record', async () => {
+test('archived source becomes inactive without deleting its record', async () => {
   const h = harness([page([client('9007199254740993', 'ARCHIVED')])], new Date('2026-11-01T00:00:00.000Z'));
   await syncBdopClients(options(h));
-  assert.equal(h.requests[0].searchParams.get('updatedSince'), '2026-11-01T00:00:00.000Z');
   assert.equal(h.records.get('9007199254740993').active, 0);
 });
 
-test('failed BDOP request does not advance checkpoint', async () => {
+test('failed BDOP request returns safely without changing stored data', async () => {
   const h = harness([{ ok: false, status: 503 }], new Date('2026-11-01T00:00:00.000Z'));
   await assert.rejects(syncBdopClients(options(h)), /503/);
-  assert.equal(h.checkpoint().toISOString(), '2026-11-01T00:00:00.000Z');
+  assert.equal(h.records.size, 0);
 });
 
 test('repeat import remains keyed by BDOP ID and reactivation updates the same record', async () => {
@@ -72,4 +73,15 @@ test('invalid token and malformed JSON leave checkpoint untouched', async () => 
   h.fetchPage = async () => ({ ok: true, json: async () => { throw new SyntaxError('invalid'); } });
   await assert.rejects(syncBdopClients(options(h)), /invalid JSON/);
   assert.equal(h.checkpoint(), checkpoint);
+});
+
+test('uses the configured bearer token and preserves journey flags', async () => {
+  const h = harness([page([client('9007199254740993')])]);
+  const fetchPage = async (url, options) => {
+    h.requests.push(url);
+    assert.equal(options.headers.Authorization, 'Bearer test-only');
+    return page([client('9007199254740993')]);
+  };
+  await syncBdopClients({ ...options(h), fetchPage });
+  assert.deepEqual(h.records.get('9007199254740993'), { businessId: '8000000000000001', active: 1, status: 'ONBOARDED', loggedIn: 1, publicAudit: 1, connected: 1, downloaded: 1 });
 });

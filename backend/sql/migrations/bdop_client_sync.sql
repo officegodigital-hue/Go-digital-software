@@ -7,12 +7,17 @@ CREATE TABLE IF NOT EXISTS bdop_source_clients (
   email VARCHAR(255) NULL,
   website VARCHAR(1024) NULL,
   industry VARCHAR(255) NULL,
+  bdop_business_id VARCHAR(20) NULL,
   source VARCHAR(64) NOT NULL,
   bdop_status VARCHAR(64) NOT NULL,
   is_active TINYINT(1) NOT NULL,
   source_created_at DATETIME(3) NOT NULL,
   source_updated_at DATETIME(3) NOT NULL,
   synced_at DATETIME(3) NOT NULL,
+  has_logged_in TINYINT(1) NOT NULL DEFAULT 0,
+  has_public_audit TINYINT(1) NOT NULL DEFAULT 0,
+  has_connected_account TINYINT(1) NOT NULL DEFAULT 0,
+  has_downloaded_report TINYINT(1) NOT NULL DEFAULT 0,
   UNIQUE KEY uq_bdop_external_id (bdop_client_id)
 );
 
