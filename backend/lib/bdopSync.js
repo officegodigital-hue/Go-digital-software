@@ -35,6 +35,8 @@ async function ensureBdopSchema(pool = db) {
     has_public_audit TINYINT(1) NOT NULL DEFAULT 0,
     has_connected_account TINYINT(1) NOT NULL DEFAULT 0,
     has_downloaded_report TINYINT(1) NOT NULL DEFAULT 0,
+    client_stage VARCHAR(64) NULL,
+    visible_journey_badges JSON NULL,
     UNIQUE KEY uq_bdop_external_id (bdop_client_id)
   )`);
   await pool.query(`CREATE TABLE IF NOT EXISTS bdop_sync_state (
@@ -50,6 +52,8 @@ async function ensureBdopSchema(pool = db) {
     ['has_public_audit', 'TINYINT(1) NOT NULL DEFAULT 0'],
     ['has_connected_account', 'TINYINT(1) NOT NULL DEFAULT 0'],
     ['has_downloaded_report', 'TINYINT(1) NOT NULL DEFAULT 0'],
+    ['client_stage', 'VARCHAR(64) NULL'],
+    ['visible_journey_badges', 'JSON NULL'],
   ];
   for (const [name, definition] of sourceAdditions) {
     if (sourceColumns.length && !sourceColumnNames.has(name)) await pool.query(`ALTER TABLE bdop_source_clients ADD COLUMN ${name} ${definition}`);
@@ -83,16 +87,18 @@ async function syncBdopClients({ pool = db, fetchPage = globalThis.fetch, baseUr
         const id = requiredId(item.bdopClientId);
         const businessId = item.bdopBusinessId == null ? null : requiredId(String(item.bdopBusinessId));
         const created = new Date(item.createdAt), updated = new Date(item.updatedAt);
-        if (!item.businessName || !Number.isFinite(created.valueOf()) || !Number.isFinite(updated.valueOf()) || typeof item.status !== 'string') throw new Error('BDOP client record is malformed');
-        return { ...item, id, businessId, created, updated, active: item.status !== 'ARCHIVED' && item.isActive === true };
+        const stage = typeof item.clientStage === 'string' ? item.clientStage : null;
+        const status = typeof item.status === 'string' ? item.status : stage;
+        if (!item.businessName || !Number.isFinite(created.valueOf()) || !Number.isFinite(updated.valueOf()) || !status) throw new Error('BDOP client record is malformed');
+        return { ...item, id, businessId, status, stage, created, updated, active: status !== 'ARCHIVED' && item.isActive !== false };
       });
       const conn = await pool.getConnection();
       try {
         await conn.beginTransaction();
         for (const item of records) {
-          await conn.query(`INSERT INTO bdop_source_clients (bdop_client_id,business_name,contact_person,phone,email,website,industry,bdop_business_id,source,bdop_status,is_active,source_created_at,source_updated_at,synced_at,has_logged_in,has_public_audit,has_connected_account,has_downloaded_report)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(3),?,?,?,?) ON DUPLICATE KEY UPDATE business_name=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(business_name),business_name),contact_person=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(contact_person),contact_person),phone=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(phone),phone),email=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(email),email),website=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(website),website),industry=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(industry),industry),bdop_business_id=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(bdop_business_id),bdop_business_id),source=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(source),source),bdop_status=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(bdop_status),bdop_status),is_active=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(is_active),is_active),has_logged_in=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_logged_in),has_logged_in),has_public_audit=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_public_audit),has_public_audit),has_connected_account=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_connected_account),has_connected_account),has_downloaded_report=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_downloaded_report),has_downloaded_report),source_created_at=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(source_created_at),source_created_at),source_updated_at=GREATEST(source_updated_at,VALUES(source_updated_at)),synced_at=NOW(3)`,
-            [item.id,item.businessName,item.contactPerson ?? null,item.phone ?? null,item.email ?? null,item.website ?? null,item.industry ?? null,item.businessId,item.source ?? 'COMPANY',item.status,item.active ? 1 : 0,item.created,item.updated,item.hasLoggedIn ? 1 : 0,item.hasPublicAudit ? 1 : 0,item.hasConnectedAccount ? 1 : 0,item.hasDownloadedReport ? 1 : 0]);
+          await conn.query(`INSERT INTO bdop_source_clients (bdop_client_id,business_name,contact_person,phone,email,website,industry,bdop_business_id,source,bdop_status,is_active,source_created_at,source_updated_at,synced_at,has_logged_in,has_public_audit,has_connected_account,has_downloaded_report,client_stage,visible_journey_badges)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(3),?,?,?,?,?,?) ON DUPLICATE KEY UPDATE business_name=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(business_name),business_name),contact_person=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(contact_person),contact_person),phone=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(phone),phone),email=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(email),email),website=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(website),website),industry=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(industry),industry),bdop_business_id=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(bdop_business_id),bdop_business_id),source=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(source),source),bdop_status=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(bdop_status),bdop_status),is_active=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(is_active),is_active),has_logged_in=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_logged_in),has_logged_in),has_public_audit=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_public_audit),has_public_audit),has_connected_account=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_connected_account),has_connected_account),has_downloaded_report=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(has_downloaded_report),has_downloaded_report),client_stage=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(client_stage),client_stage),visible_journey_badges=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(visible_journey_badges),visible_journey_badges),source_created_at=IF(VALUES(source_updated_at)>=source_updated_at,VALUES(source_created_at),source_created_at),source_updated_at=GREATEST(source_updated_at,VALUES(source_updated_at)),synced_at=NOW(3)`,
+            [item.id,item.businessName,item.contactPerson ?? null,item.phone ?? null,item.email ?? null,item.website ?? null,item.industry ?? null,item.businessId,item.source ?? 'COMPANY',item.status,item.active ? 1 : 0,item.created,item.updated,item.hasLoggedIn ? 1 : 0,item.hasPublicAudit ? 1 : 0,item.hasConnectedAccount ? 1 : 0,item.hasDownloadedReport ? 1 : 0,item.stage,JSON.stringify(Array.isArray(item.visibleJourneyBadges) ? item.visibleJourneyBadges : [])]);
           await conn.query('INSERT IGNORE INTO bdop_client_workflows (bdop_client_id) VALUES (?)', [item.id]);
           count++;
         }

@@ -69,6 +69,21 @@ async function ensureSchema() {
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       KEY idx_bdop_audit_workflow (workflow_id, created_at)
     )`);
+    await db.query(`CREATE TABLE IF NOT EXISTS bdop_client_access_requests (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY, workflow_id BIGINT NOT NULL, requester_id INT NOT NULL,
+      owner_id INT NOT NULL, request_note TEXT NULL, status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+      access_level VARCHAR(8) NULL, resolved_by INT NULL, resolved_at DATETIME NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_bdop_pending_access (workflow_id,requester_id,status),
+      KEY idx_bdop_access_owner (owner_id,status,created_at)
+    )`);
+    await db.query(`CREATE TABLE IF NOT EXISTS bdop_client_delegated_access (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY, workflow_id BIGINT NOT NULL, employee_id INT NOT NULL,
+      access_level VARCHAR(8) NOT NULL, granted_by INT NOT NULL, request_id BIGINT NULL,
+      granted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, revoked_at DATETIME NULL, revoked_by INT NULL,
+      UNIQUE KEY uq_bdop_delegated_access (workflow_id,employee_id),
+      KEY idx_bdop_portfolio (employee_id,revoked_at)
+    )`);
   })().catch((error) => { schemaReady = null; throw error; });
   return schemaReady;
 }
@@ -82,15 +97,18 @@ async function audit(workflowId, req, action, details = {}) {
 async function ownedWorkflow(id, req) {
   const [[row]] = await db.query('SELECT * FROM bdop_client_workflows WHERE id=?', [id]);
   if (!row) return [null, 404];
-  if (!isAdmin(req) && Number(row.claimed_by) !== Number(req.user.id)) return [null, 403];
+  if (!isAdmin(req) && Number(row.claimed_by) !== Number(req.user.id)) {
+    const [[access]] = await db.query("SELECT access_level FROM bdop_client_delegated_access WHERE workflow_id=? AND employee_id=? AND revoked_at IS NULL", [id, req.user.id]);
+    if (!access || access.access_level !== 'EDIT') return [null, 403];
+  }
   return [row, 200];
 }
 
 router.get('/', async (req, res) => {
   try {
     await ensureSchema(); await syncClients(); await ensureCanonicalSchema();
-    const ownerClause = isAdmin(req) ? '' : ' AND (w.claimed_by IS NULL OR w.claimed_by=?)';
-    const params = isAdmin(req) ? [] : [req.user.id];
+    const ownerClause = '';
+    const params = [];
     const [rows] = await db.query(`SELECT w.*, COALESCE(cc.business_name,c.business_name) AS company_name,
       COALESCE(cc.contact_person,c.contact_person) AS contact_person,COALESCE(cc.phone,c.phone) AS phone,
       COALESCE(cc.email,c.email) AS email,COALESCE(cc.website,c.website) AS website,
@@ -100,6 +118,8 @@ router.get('/', async (req, res) => {
       COALESCE(cc.has_public_audit,c.has_public_audit,0) AS has_public_audit,
       COALESCE(cc.has_connected_account,c.has_connected_account,0) AS has_connected_account,
       COALESCE(cc.has_downloaded_report,c.has_downloaded_report,0) AS has_downloaded_report,
+      COALESCE(cc.client_stage,c.client_stage) AS client_stage,
+      c.visible_journey_badges,
       COALESCE(cc.lifecycle_status,c.bdop_status) AS bdop_lifecycle_status,
       cc.client_stage,cc.lifecycle_status,cc.is_eligible,
       u.full_name AS claimed_by_name,
@@ -120,18 +140,64 @@ router.get('/dashboard', async (req, res) => {
     const uid = req.user.id;
     const [rows] = await db.query(`SELECT
       SUM(w.status='AVAILABLE' AND (cc.id IS NULL OR cc.is_eligible=1)) available,
-      SUM(w.claimed_by=?) mine,
+      SUM(w.claimed_by=? OR EXISTS (SELECT 1 FROM bdop_client_delegated_access da WHERE da.workflow_id=w.id AND da.employee_id=? AND da.revoked_at IS NULL)) mine,
       SUM(w.claimed_by=? AND DATE(w.claimed_at)=CURDATE()) today,
       SUM(w.status='ONBOARDED') onboarded,
       SUM(w.status IN ('ACCEPTED','ONBOARDED')) accepted,
       SUM(w.status='REJECTED') rejected,
       (SELECT COUNT(*) FROM bdop_client_followups f JOIN bdop_client_workflows fw ON fw.id=f.workflow_id LEFT JOIN bdop_source_clients fc ON fc.bdop_client_id=fw.bdop_client_id LEFT JOIN bdop_canonical_clients fcc ON fcc.id=fw.canonical_client_id WHERE COALESCE(fcc.is_active,fc.is_active)=1 AND f.completed_at IS NULL AND f.followup_at <= NOW() ${isAdmin(req) ? '' : 'AND fw.claimed_by=?'}) due
       FROM bdop_client_workflows w LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id
-      WHERE (cc.id IS NOT NULL AND cc.is_active=1) OR (cc.id IS NULL AND c.is_active=1)`, isAdmin(req) ? [uid, uid] : [uid, uid, uid]);
+      WHERE (cc.id IS NOT NULL AND cc.is_active=1) OR (cc.id IS NULL AND c.is_active=1)`, isAdmin(req) ? [uid, uid, uid] : [uid, uid, uid, uid]);
     const [activity] = await db.query(`SELECT a.action,a.created_at,COALESCE(cc.business_name,c.business_name) AS company_name FROM bdop_client_audit a JOIN bdop_client_workflows w ON w.id=a.workflow_id LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id ${isAdmin(req) ? '' : 'WHERE a.employee_id=?'} ORDER BY a.created_at DESC LIMIT 5`, isAdmin(req) ? [] : [uid]);
     const [followups] = await db.query(`SELECT f.*,COALESCE(cc.business_name,c.business_name) AS company_name FROM bdop_client_followups f JOIN bdop_client_workflows w ON w.id=f.workflow_id LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id WHERE COALESCE(cc.is_active,c.is_active)=1 AND f.completed_at IS NULL ${isAdmin(req) ? '' : 'AND w.claimed_by=?'} AND DATE(f.followup_at)=CURDATE() ORDER BY f.followup_at ASC LIMIT 6`, isAdmin(req) ? [] : [uid]);
     res.json({ success: true, summary: rows[0] || {}, activity, followups });
   } catch (error) { res.status(500).json({ success: false, message: error.message }); }
+});
+
+router.post('/:id/access-requests', async (req, res) => {
+  try {
+    await ensureSchema();
+    const [[workflow]] = await db.query('SELECT id,claimed_by,canonical_client_id FROM bdop_client_workflows WHERE id=?', [req.params.id]);
+    if (!workflow) return res.status(404).json({ success:false, message:'Client not found.' });
+    if (!workflow.claimed_by || Number(workflow.claimed_by) === Number(req.user.id)) return res.status(409).json({ success:false, message:'This client does not require access approval.' });
+    const [[existing]] = await db.query("SELECT id FROM bdop_client_delegated_access WHERE workflow_id=? AND employee_id=? AND revoked_at IS NULL", [workflow.id, req.user.id]);
+    if (existing) return res.status(409).json({ success:false, message:'You already have access to this client.' });
+    await db.query("INSERT INTO bdop_client_access_requests (workflow_id,requester_id,owner_id,request_note) VALUES (?,?,?,?)", [workflow.id,req.user.id,workflow.claimed_by,String(req.body?.note || '').slice(0,2000)]);
+    await audit(workflow.id,req,'ACCESS_REQUESTED',{ownerId:workflow.claimed_by,note:String(req.body?.note || '')});
+    req.app.get('io')?.emit('bdop_access_request',{workflowId:workflow.id,ownerId:workflow.claimed_by,requesterId:req.user.id,type:'requested'});
+    return res.status(201).json({success:true,message:'Access request sent.'});
+  } catch (error) { return res.status(500).json({success:false,message:'Unable to send access request.'}); }
+});
+
+router.get('/access-requests/inbox', async (req,res) => {
+  try { await ensureSchema();
+    const params=isAdmin(req)?[]:[req.user.id]; const owner=isAdmin(req)?'':'WHERE r.owner_id=?';
+    const [rows]=await db.query(`SELECT r.*,w.bdop_client_id,COALESCE(cc.business_name,c.business_name) company_name,u.full_name requester_name FROM bdop_client_access_requests r JOIN bdop_client_workflows w ON w.id=r.workflow_id LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id LEFT JOIN employee_users u ON u.id=r.requester_id ${owner} ORDER BY r.created_at DESC`,params);
+    return res.json({success:true,data:rows});
+  } catch(error){return res.status(500).json({success:false,message:'Unable to load access requests.'});}
+});
+
+router.post('/access-requests/:requestId/resolve', async (req,res) => {
+  try { await ensureSchema(); const decision=String(req.body?.decision||'').toUpperCase(); const level=String(req.body?.accessLevel||'VIEW').toUpperCase();
+    if (!['VIEW','EDIT','REJECT'].includes(decision) || !['VIEW','EDIT'].includes(level)) return res.status(400).json({success:false,message:'Invalid access decision.'});
+    const [[request]]=await db.query("SELECT * FROM bdop_client_access_requests WHERE id=? AND status='PENDING'",[req.params.requestId]);
+    if (!request) return res.status(404).json({success:false,message:'Pending request not found.'});
+    if (!isAdmin(req) && Number(request.owner_id)!==Number(req.user.id)) return res.status(403).json({success:false,message:'Only the client owner can resolve this request.'});
+    const status=decision==='REJECT'?'REJECTED':'APPROVED';
+    await db.query('UPDATE bdop_client_access_requests SET status=?,access_level=?,resolved_by=?,resolved_at=NOW() WHERE id=?',[status,decision==='REJECT'?null:level,req.user.id,request.id]);
+    if (status==='APPROVED') await db.query(`INSERT INTO bdop_client_delegated_access (workflow_id,employee_id,access_level,granted_by,request_id) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE access_level=VALUES(access_level),granted_by=VALUES(granted_by),request_id=VALUES(request_id),revoked_at=NULL,revoked_by=NULL`,[request.workflow_id,request.requester_id,level,req.user.id,request.id]);
+    await audit(request.workflow_id,req,status==='APPROVED'?'ACCESS_GRANTED':'ACCESS_REJECTED',{requesterId:request.requester_id,accessLevel:level});
+    req.app.get('io')?.emit('bdop_access_request',{workflowId:request.workflow_id,ownerId:request.owner_id,requesterId:request.requester_id,type:status.toLowerCase(),accessLevel:level});
+    return res.json({success:true});
+  } catch(error){return res.status(500).json({success:false,message:'Unable to resolve access request.'});}
+});
+
+router.post('/:id/access/revoke', async (req,res) => {
+  if (!isAdmin(req)) return res.status(403).json({success:false,message:'Admin access required.'});
+  const employeeId=Number(req.body?.employeeId); if(!Number.isSafeInteger(employeeId)||employeeId<1)return res.status(400).json({success:false,message:'Valid employee is required.'});
+  try { await ensureSchema(); const [changed]=await db.query('UPDATE bdop_client_delegated_access SET revoked_at=NOW(),revoked_by=? WHERE workflow_id=? AND employee_id=? AND revoked_at IS NULL',[req.user.id,req.params.id,employeeId]);
+    if(changed.affectedRows!==1)return res.status(404).json({success:false,message:'Active delegated access not found.'}); await audit(req.params.id,req,'ACCESS_REVOKED',{employeeId}); req.app.get('io')?.emit('bdop_access_request',{workflowId:Number(req.params.id),requesterId:employeeId,type:'revoked'}); return res.json({success:true});
+  }catch(error){return res.status(500).json({success:false,message:'Unable to revoke access.'});}
 });
 
 router.get('/:id', async (req, res) => {

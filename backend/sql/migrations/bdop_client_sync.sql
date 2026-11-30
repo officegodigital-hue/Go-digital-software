@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS bdop_source_clients (
   has_public_audit TINYINT(1) NOT NULL DEFAULT 0,
   has_connected_account TINYINT(1) NOT NULL DEFAULT 0,
   has_downloaded_report TINYINT(1) NOT NULL DEFAULT 0,
+  client_stage VARCHAR(64) NULL,
+  visible_journey_badges JSON NULL,
   UNIQUE KEY uq_bdop_external_id (bdop_client_id)
 );
 

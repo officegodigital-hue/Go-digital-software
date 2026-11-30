@@ -8,7 +8,7 @@ function harness(pages, checkpoint = null) {
   const conn = {
     beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release: () => {},
     query: async (sql, values) => {
-      if (sql.includes('INSERT INTO bdop_source_clients')) records.set(values[0], { businessId: values[7], active: values[10], status: values[9], loggedIn: values[13], publicAudit: values[14], connected: values[15], downloaded: values[16] });
+      if (sql.includes('INSERT INTO bdop_source_clients')) records.set(values[0], { businessId: values[7], active: values[10], status: values[9], loggedIn: values[13], publicAudit: values[14], connected: values[15], downloaded: values[16], stage: values[17], badges: JSON.parse(values[18]) });
       return [[]];
     },
   };
@@ -83,5 +83,12 @@ test('uses the configured bearer token and preserves journey flags', async () =>
     return page([client('9007199254740993')]);
   };
   await syncBdopClients({ ...options(h), fetchPage });
-  assert.deepEqual(h.records.get('9007199254740993'), { businessId: '8000000000000001', active: 1, status: 'ONBOARDED', loggedIn: 1, publicAudit: 1, connected: 1, downloaded: 1 });
+  assert.deepEqual(h.records.get('9007199254740993'), { businessId: '8000000000000001', active: 1, status: 'ONBOARDED', loggedIn: 1, publicAudit: 1, connected: 1, downloaded: 1, stage: null, badges: [] });
+});
+
+test('imports an early journey stage without requiring an onboarded status', async () => {
+  const early = { ...client('9007199254740993'), status: undefined, clientStage: 'PUBLIC_AUDIT_COMPLETED', hasConnectedAccount: false, hasDownloadedReport: false, visibleJourneyBadges: ['Public Audit'] };
+  const h = harness([page([early])]);
+  await syncBdopClients(options(h));
+  assert.deepEqual(h.records.get('9007199254740993'), { businessId: '8000000000000001', active: 1, status: 'PUBLIC_AUDIT_COMPLETED', loggedIn: 1, publicAudit: 1, connected: 0, downloaded: 0, stage: 'PUBLIC_AUDIT_COMPLETED', badges: ['Public Audit'] });
 });
