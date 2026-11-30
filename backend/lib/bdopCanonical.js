@@ -100,7 +100,7 @@ async function syncCanonicalClients({ pool = db, fetchPage = globalThis.fetch, b
   let cursor = null, snapshot = null, count = 0;
   const cursors = new Set();
   do {
-    const url = new URL('/api/integrations/taskmanager/clients', baseUrl);
+    const url = new URL('/api/integrations/taskmaster/clients', baseUrl);
     url.searchParams.set('limit', '100');
     if (state.hmac_checkpoint) url.searchParams.set('updatedSince', state.hmac_checkpoint);
     if (cursor) url.searchParams.set('cursor', cursor);

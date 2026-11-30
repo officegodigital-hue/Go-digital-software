@@ -9,7 +9,7 @@ async function deliverBdopEvents({ pool = db, fetchPage = globalThis.fetch, base
   for (const event of events) {
     const payload = typeof event.payload_json === 'string' ? JSON.parse(event.payload_json) : event.payload_json;
     const body = Buffer.from(JSON.stringify(payload), 'utf8');
-    const url = new URL('/api/integrations/taskmanager/workflow-events', baseUrl);
+    const url = new URL('/api/integrations/taskmaster/workflow-events', baseUrl);
     const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 15000);
     let response;
     try {

@@ -13,12 +13,12 @@ test('canonical query sorts encoded names and values with RFC3986 escaping', () 
 });
 
 test('signature covers exact bytes, path, timestamp and nonce', () => {
-  const url = 'https://example.test/api/integrations/taskmanager/workflow-events';
+  const url = 'https://example.test/api/integrations/taskmaster/workflow-events';
   const body = Buffer.from('{"eventId":"fixed"}', 'utf8');
   const timestamp = '2026-11-28T10:00:00.000Z', nonce = '0198c6bc-7de9-7f9d-a42d-b44cddab0001';
   const headers = signRequest({ method:'POST',url,body,keyId:'test',secret:'fixture-secret',timestamp,nonce });
   const hash = crypto.createHash('sha256').update(body).digest('hex');
-  const expected = crypto.createHmac('sha256','fixture-secret').update(['V1','POST','/api/integrations/taskmanager/workflow-events','',timestamp,nonce,hash].join('\n')).digest('hex');
+  const expected = crypto.createHmac('sha256','fixture-secret').update(['V1','POST','/api/integrations/taskmaster/workflow-events','',timestamp,nonce,hash].join('\n')).digest('hex');
   assert.equal(headers['X-BDOP-Signature'], `v1=${expected}`);
   assert.notEqual(signRequest({ method:'POST',url,body:Buffer.from('{}'),keyId:'test',secret:'fixture-secret',timestamp,nonce })['X-BDOP-Signature'], headers['X-BDOP-Signature']);
 });

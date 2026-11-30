@@ -9,7 +9,7 @@ function setup(response) {
     if (sql.startsWith('SELECT event_id')) return [[{ event_id:'fixed-event', payload_json:{ eventId:'fixed-event', eventType:'client.claimed' }, attempt_count:0 }]];
     return [[]];
   } };
-  return { pool, queries, fetchPage: async (_url, request) => { assert.equal(request.body.toString(), '{"eventId":"fixed-event","eventType":"client.claimed"}'); return response; } };
+  return { pool, queries, fetchPage: async (url, request) => { assert.equal(url.pathname, '/api/integrations/taskmaster/workflow-events'); assert.equal(request.body.toString(), '{"eventId":"fixed-event","eventType":"client.claimed"}'); return response; } };
 }
 const opts = (h) => ({ ...h, baseUrl:'https://bdop.example.test', keyId:'test', secret:'test-secret' });
 test('accepted and duplicate acknowledgments mark the event delivered', async () => {

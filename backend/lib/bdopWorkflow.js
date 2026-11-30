@@ -19,7 +19,7 @@ async function transactWorkflow(workflowId, actorId, change, { pool = db } = {})
       eventId, eventType: result.eventType, occurredAt: occurredAt.toISOString(),
       bdopBusinessId: workflow.bdop_business_id, payloadVersion: 1,
       sourceReferences: refs.map((ref) => ({ sourceType: ref.source_type, sourceRecordId: ref.external_id })),
-      workflow: { taskManagerClientId: String(workflow.canonical_client_id), taskManagerTaskId: String(workflow.id), assigneeId: String(result.assigneeId ?? workflow.claimed_by ?? ''), ...result.details },
+      workflow: { taskManagerClientId: String(workflow.canonical_client_id), taskManagerTaskId: String(workflow.id), employeeId: String(result.assigneeId ?? workflow.claimed_by ?? ''), ...result.details },
     };
     await conn.query('INSERT INTO bdop_workflow_history (workflow_id,actor_id,action,details_json) VALUES (?,?,?,?)', [workflow.id,actorId,result.eventType,JSON.stringify(result.details ?? {})]);
     await conn.query('INSERT INTO bdop_workflow_outbox (event_id,workflow_id,canonical_client_id,event_type,payload_version,payload_json,occurred_at) VALUES (?,?,?,?,?,?,?)', [eventId,workflow.id,workflow.canonical_client_id,result.eventType,1,JSON.stringify(payload),occurredAt]);
