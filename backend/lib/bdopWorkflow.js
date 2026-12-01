@@ -28,4 +28,16 @@ async function transactWorkflow(workflowId, actorId, change, { pool = db } = {})
   } catch (error) { await conn.rollback(); throw error; } finally { conn.release(); }
 }
 
-module.exports = { transactWorkflow };
+async function queueBdopEvent({ workflowId, actorId, eventType, bdopBusinessId, employeeId, details = {}, pool = db }) {
+  if (!bdopBusinessId) return null;
+  await ensureCanonicalSchema(pool);
+  const eventId = crypto.randomUUID();
+  const occurredAt = new Date();
+  const payload = { eventId, eventType, occurredAt: occurredAt.toISOString(), bdopBusinessId: String(bdopBusinessId), payloadVersion: 1,
+    workflow: { taskManagerTaskId: String(workflowId), employeeId: String(employeeId), ...details } };
+  await pool.query('INSERT INTO bdop_workflow_outbox (event_id,workflow_id,event_type,payload_version,payload_json,occurred_at) VALUES (?,?,?,?,?,?)', [eventId,workflowId,eventType,1,JSON.stringify(payload),occurredAt]);
+  await pool.query('INSERT INTO bdop_workflow_history (workflow_id,actor_id,action,details_json) VALUES (?,?,?,?)', [workflowId,actorId,eventType,JSON.stringify(details)]);
+  return eventId;
+}
+
+module.exports = { transactWorkflow, queueBdopEvent };

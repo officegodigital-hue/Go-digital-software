@@ -217,6 +217,7 @@ const timingRoutes    = require('./routes/timings');
 const clientRoutes     = require('./routes/clients');        
 const bdopClientRoutes = require('./routes/bdopClients');
 const { syncBdopClients } = require('./lib/bdopSync');
+const { deliverBdopEvents } = require('./lib/bdopOutbox');
 const credentialRoutes = require('./routes/credentials'); 
 const packageRoutes    = require('./routes/packages');   
 const quotationRoutes  = require('./routes/quotations');
@@ -381,6 +382,13 @@ app.use('/api/bdop-clients', bdopClientRoutes);
 cron.schedule('*/10 * * * *', () => {
   syncBdopClients().catch(() => console.error('BDOP client sync failed; will retry next poll.'));
 });
+// HMAC events are enabled only when staging/production secrets are supplied.
+const deliverBdopOutbox = () => deliverBdopEvents({ baseUrl: process.env.BDOP_HMAC_BASE_URL, keyId: process.env.BDOP_HMAC_EVENT_KEY_ID, secret: process.env.BDOP_HMAC_EVENT_SECRET })
+  .catch(() => console.error('BDOP event delivery failed; will retry.'));
+if (process.env.BDOP_HMAC_BASE_URL && process.env.BDOP_HMAC_EVENT_KEY_ID && process.env.BDOP_HMAC_EVENT_SECRET) {
+  deliverBdopOutbox();
+  cron.schedule('* * * * *', deliverBdopOutbox);
+}
 app.use('/api/credentials', credentialRoutes);
 // Client credential history
 app.use(

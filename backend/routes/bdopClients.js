@@ -1,7 +1,7 @@
 const express = require('express');
 const db = require('../config/db');
 const { ensureBdopSchema, syncBdopClients } = require('../lib/bdopSync');
-const { transactWorkflow } = require('../lib/bdopWorkflow');
+const { transactWorkflow, queueBdopEvent } = require('../lib/bdopWorkflow');
 const { ensureCanonicalSchema } = require('../lib/bdopCanonical');
 
 const router = express.Router();
@@ -93,6 +93,10 @@ const userName = (req) => req.user?.fullName || 'Employee';
 const isAdmin = (req) => Boolean(req.user?.isMainAdmin) || String(req.user?.role || '').toLowerCase() === 'admin';
 async function audit(workflowId, req, action, details = {}) {
   await db.query('INSERT INTO bdop_client_audit (workflow_id,employee_id,action,details_json) VALUES (?,?,?,?)', [workflowId, req.user.id, action, JSON.stringify(details)]);
+}
+async function queueLegacyWorkflowEvent(workflow, req, eventType, details = {}) {
+  const [[source]] = await db.query('SELECT bdop_business_id FROM bdop_source_clients WHERE bdop_client_id=?', [workflow.bdop_client_id]);
+  return queueBdopEvent({ workflowId: workflow.id, actorId: req.user.id, eventType, bdopBusinessId: source?.bdop_business_id, employeeId: req.user.id, details });
 }
 async function ownedWorkflow(id, req) {
   const [[row]] = await db.query('SELECT * FROM bdop_client_workflows WHERE id=?', [id]);
@@ -232,11 +236,11 @@ router.post('/:id/claim', async (req, res) => {
       return res.json({success:true,message:'Client claimed successfully.',eventId:result.eventId});
     }
     conn = await db.getConnection(); await conn.beginTransaction();
-    const [[row]] = await conn.query('SELECT w.*,c.is_active FROM bdop_client_workflows w JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id WHERE w.id=? FOR UPDATE', [req.params.id]);
+    const [[row]] = await conn.query('SELECT w.*,c.is_active,c.bdop_business_id FROM bdop_client_workflows w JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id WHERE w.id=? FOR UPDATE', [req.params.id]);
     if (!row || !row.is_active || row.status !== 'AVAILABLE' || row.claimed_by) { await conn.rollback(); return res.status(409).json({success:false,message:'This client has already been claimed or is no longer available.'}); }
     await conn.query("UPDATE bdop_client_workflows SET claimed_by=?,claimed_at=NOW(),status='CLAIMED' WHERE id=?", [req.user.id,row.id]);
     await conn.query('INSERT INTO bdop_client_audit (workflow_id,employee_id,action,details_json) VALUES (?,?,?,?)', [row.id,req.user.id,'CLAIMED',JSON.stringify({ by:userName(req) })]);
-    await conn.commit(); req.app.get('io')?.emit('bdop_client_updated',{workflowId:row.id,type:'claimed'}); res.json({success:true,message:'Client claimed successfully.'});
+    await conn.commit(); const eventId=await queueBdopEvent({workflowId:row.id,actorId:req.user.id,eventType:'client.claimed',bdopBusinessId:row.bdop_business_id,employeeId:req.user.id,details:{assigneeDisplayName:userName(req)}}); req.app.get('io')?.emit('bdop_client_updated',{workflowId:row.id,type:'claimed'}); res.json({success:true,message:'Client claimed successfully.',eventId});
   } catch (error) { if(conn) await conn.rollback(); res.status(error.status||500).json({success:false,message:error.message}); } finally { conn?.release(); }
 });
 
@@ -269,7 +273,7 @@ router.post('/:id/decision', async (req,res) => {
     }
     if(body.type==='accept') { if(!body.serviceName) return res.status(400).json({success:false,message:'Service is required.'}); await db.query("UPDATE bdop_client_workflows SET status='ACCEPTED',accepted_at=NOW(),service_name=?,package_name=?,agreed_budget=?,expected_start_date=?,confirmation_notes=? WHERE id=?",[body.serviceName,body.packageName||null,body.agreedBudget||null,body.expectedStartDate||null,body.confirmationNotes||null,workflow.id]); await audit(workflow.id,req,'ACCEPTED',{serviceName:body.serviceName}); }
     else if(body.type==='reject') { if(!body.category||!body.reason) return res.status(400).json({success:false,message:'Rejection category and detailed reason are required.'}); await db.query("UPDATE bdop_client_workflows SET status='REJECTED',rejected_at=NOW(),rejection_category=?,rejection_reason=?,customer_feedback=?,employee_remarks=? WHERE id=?",[body.category,body.reason,body.customerFeedback||null,body.employeeRemarks||null,workflow.id]); await audit(workflow.id,req,'REJECTED',{category:body.category}); }
-    else return res.status(400).json({success:false,message:'Unknown decision.'}); req.app.get('io')?.emit('bdop_client_updated',{workflowId:workflow.id,type:body.type}); res.json({success:true});
+    else return res.status(400).json({success:false,message:'Unknown decision.'}); const eventId=await queueLegacyWorkflowEvent(workflow,req,body.type==='accept'?'client.accepted':'client.rejected',body.type==='accept'?{serviceName:body.serviceName,packageName:body.packageName}:{rejectionCategory:body.category,rejectionReason:body.reason}); req.app.get('io')?.emit('bdop_client_updated',{workflowId:workflow.id,type:body.type}); res.json({success:true,eventId});
   } catch(error){res.status(500).json({success:false,message:error.message});}
 });
 
