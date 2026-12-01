@@ -29,8 +29,32 @@ const INDEXES = [
   ['task_assignments', 'idx_ta_is_assigned', ['is_assigned']],
   ['manager_review', 'idx_mr_tracking_item_id', ['tracking_item_id']],
   ['content_calendar', 'idx_cc_task_item_id', ['task_item_id']],
+  ['content_calendar', 'idx_cc_source_assignment', ['source_assignment_id']],
+  ['content_calendar', 'idx_cc_source_active', ['source_active']],
+  ['content_calendar', 'idx_cc_prepared_by_id', ['cc_prepared_by_id']],
+  ['content_calendar', 'idx_cc_assigned_to_id', ['assigned_to_id']],
+  ['content_calendar', 'idx_cc_client_name', ['client_name']],
   ['clients', 'idx_clients_is_active', ['is_active']],
   ['workspace_client_chat', 'idx_wcc_client_name', ['client_name']],
+
+  // Employee list / login lookups
+  ['employee_users', 'idx_eu_is_active', ['is_active']],
+
+  // Task list employee lookups (cards + dashboard)
+  ['task_list', 'idx_tl_employee_id', ['employee_id']],
+  ['task_list', 'idx_tl_employee_name', ['employee_name']],
+
+  // Day Planner queries
+  ['day_plan_rows', 'idx_dpr_employee_date', ['employee_name', 'plan_date']],
+
+  // Tech Projects
+  ['tech_project_members', 'idx_tpm_project_id', ['project_id']],
+  ['tech_tasks', 'idx_tt_project_id', ['project_id']],
+  ['tech_task_sessions', 'idx_tts_task_id', ['task_id']],
+
+  // Notifications — queried on every page load
+  ['notifications', 'idx_notif_recipient_created', ['recipient_name', 'created_at']],
+  ['notifications', 'idx_notif_sender_created', ['sender_name', 'created_at']],
 
   // Meeting scheduler sweep (runs on a timer) + live sessions
   ['scheduled_meetings', 'idx_sm_status_end_at', ['status', 'end_at']],
@@ -46,8 +70,10 @@ const INDEXES = [
 // [table, indexName, expression, baseColumnForExistenceCheck]
 const FUNCTIONAL_INDEXES = [
   ['task_list', 'idx_tl_client_name_norm', 'LOWER(TRIM(`client_name`))', 'client_name'],
+  ['task_list', 'idx_tl_employee_name_norm', 'LOWER(TRIM(`employee_name`))', 'employee_name'],
   ['task_assignments', 'idx_ta_client_name_norm', 'LOWER(TRIM(`client_name`))', 'client_name'],
   ['employee_users', 'idx_eu_full_name_norm', 'LOWER(TRIM(`full_name`))', 'full_name'],
+  ['content_calendar', 'idx_cc_client_name_norm', 'LOWER(TRIM(`client_name`))', 'client_name'],
 ];
 
 async function tableExists(table) {

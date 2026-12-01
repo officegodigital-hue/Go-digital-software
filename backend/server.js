@@ -1,6 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const cors    = require('cors');
+const compression = require('compression');
 
 const http    = require('http');
 const path = require('path');
@@ -331,24 +332,13 @@ io.on('connection', (socket) => {
 });
 
 
-// -- CORS middleware -----------------------------------------------------------
-app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin',  '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  res.header(
-    'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, X-Attendance-Client, X-Attendance-Device-Id',
-  );
-  
-  if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
-  }
-  next();
-});
-
-app.use(cors());
-// Report submissions/exports embed dashboard screenshots as base64, so the
-// JSON body can run to tens of MB. Keep the limit well above a few HD images.
+// -- Performance middleware ----------------------------------------------------
+app.use(compression());
+app.use(cors({
+  origin: '*',
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Attendance-Client', 'X-Attendance-Device-Id'],
+}));
 app.use(express.json({ limit: '60mb' }));
 app.use(express.urlencoded({ extended: true, limit: '60mb' }));
 
@@ -357,7 +347,12 @@ require('./jobs/day-planner-reminders')(db);
 
 app.use(
   '/uploads',
-  express.static(path.resolve(__dirname, 'uploads'))
+  express.static(path.resolve(__dirname, 'uploads'), {
+    maxAge: '7d',
+    immutable: true,
+    etag: true,
+    lastModified: true,
+  })
 );
 
 // The browser Maps key is kept in the backend environment instead of the web
@@ -494,25 +489,28 @@ server.listen(PORT, async () => {
     }
   };
 
-  await step('Content Calendar workspace schema', () => ensureContentCalendarWorkspaceSchema(db));
-  await step('Attendance tables', () => ensureAttendanceTables(db));
-  await step('Workspace task schema', () => ensureWorkspaceTaskSchema(db));
-  await step('Login schema', () => ensureAuthSchema(db));
-  await step('Attendance policy tables', () => ensureAttendancePolicyTables());
+  await Promise.all([
+    step('Content Calendar workspace schema', () => ensureContentCalendarWorkspaceSchema(db)),
+    step('Attendance tables', () => ensureAttendanceTables(db)),
+    step('Workspace task schema', () => ensureWorkspaceTaskSchema(db)),
+    step('Login schema', () => ensureAuthSchema(db)),
+    step('Attendance policy tables', () => ensureAttendancePolicyTables()),
+    step('HRMS employee tables', () => ensureHrmsEmployeeTables(db)),
+    step('HRMS tracking tables', () => ensureHrmsTrackingTables(db)),
+    step('Client Work Repository tables', () => ensureClientRepositoryTables(db)),
+    step('Report client/assignment tables', () => require('./lib/ensureReportClientSchema').ensureReportClientSchema(db)),
+    step('Full report export and approval tables', () => require('./lib/ensureFullReportExportSchema').ensureFullReportExportSchema(db)),
+    step('Report template library tables', () => require('./lib/ensureReportTemplateSchema').ensureReportTemplateSchema(db)),
+    step('Report workflow draft tables', () => require('./lib/ensureReportWorkflowSchema').ensureReportWorkflowSchema(db)),
+  ]);
   await step('Attendance time settings', () => attendancePolicy.getTimeSettings(db));
-  await step('HRMS employee tables', () => ensureHrmsEmployeeTables(db));
   await step('HRMS employee lifecycle', () => require('./lib/employeeLifecycle').ensureLifecycle());
   await step('Current payroll draft', async () => {
     const [currentYear, currentMonth] = attendancePolicy.todayIstDate().split('-').map(Number);
     const payrollRun = await generatePayrollRun(currentYear, currentMonth, attendancePolicy.todayIstDate());
     console.log(`Current payroll draft ready: ${payrollRun.generatedCount} included, ${payrollRun.skippedCount} need compensation.`);
   });
-  await step('HRMS tracking tables', () => ensureHrmsTrackingTables(db));
-  await step('Client Work Repository tables', () => ensureClientRepositoryTables(db));
-  await step('Report client/assignment tables', () => require('./lib/ensureReportClientSchema').ensureReportClientSchema(db));
-  await step('Full report export and approval tables', () => require('./lib/ensureFullReportExportSchema').ensureFullReportExportSchema(db));
-  await step('Report template library tables', () => require('./lib/ensureReportTemplateSchema').ensureReportTemplateSchema(db));
-  await step('Report workflow draft tables', () => require('./lib/ensureReportWorkflowSchema').ensureReportWorkflowSchema(db));
+  await step('Performance indexes', () => require('./lib/ensureIndexes').ensureIndexesOnce());
   // Every new row in `notifications` (task assigned, review, planner ...) -> phone push.
   push.startNotificationWatcher();
 });

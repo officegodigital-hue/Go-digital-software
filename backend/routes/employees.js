@@ -150,18 +150,28 @@ router.get('/', async (req, res) => {
       ORDER BY created_at DESC
     `);
 
-    for (const employee of rows) {
+    const ids = rows.map((e) => e.id);
+    const [allAccessRows, allLegacyRows] = ids.length ? await Promise.all([
+      db.query(`SELECT employee_id, application, access_type, allowed_pages
+                FROM employee_application_access WHERE employee_id IN (?)
+                ORDER BY application ASC`, [ids]),
+      db.query(`SELECT employee_id, allowed_pages FROM role_page_access WHERE employee_id IN (?)`, [ids]),
+    ]) : [[[]], [[]]];
+    const accessByEmp = new Map();
+    for (const row of allAccessRows[0]) {
+      if (!accessByEmp.has(row.employee_id)) accessByEmp.set(row.employee_id, []);
+      accessByEmp.get(row.employee_id).push(row);
+    }
+    const legacyByEmp = new Map();
+    for (const row of allLegacyRows[0]) {
+      legacyByEmp.set(row.employee_id, row);
+    }
+    await Promise.all(rows.map(async (employee) => {
       const roles = await loadEmployeeRoles(db, employee.id, employee.role);
       employee.roles = roles;
       employee.role_ids = roles.map((role) => Number(role.id));
-      const [accessRows] = await db.query(`
-        SELECT application, access_type, allowed_pages
-        FROM employee_application_access
-        WHERE employee_id = ?
-        ORDER BY application ASC
-      `, [employee.id]);
       const applicationAccess = {};
-      for (const row of accessRows) {
+      for (const row of (accessByEmp.get(employee.id) || [])) {
         let allowedPages = [];
         try { allowedPages = JSON.parse(row.allowed_pages || '[]'); } catch (_) { allowedPages = []; }
         applicationAccess[row.application] = {
@@ -170,11 +180,10 @@ router.get('/', async (req, res) => {
         };
       }
       employee.application_access = applicationAccess;
-
-      const [legacyRows] = await db.query(`SELECT allowed_pages FROM role_page_access WHERE employee_id = ? LIMIT 1`, [employee.id]);
-      try { employee.allowed_pages = legacyRows.length ? JSON.parse(legacyRows[0].allowed_pages || '[]') : []; }
+      const legRow = legacyByEmp.get(employee.id);
+      try { employee.allowed_pages = legRow ? JSON.parse(legRow.allowed_pages || '[]') : []; }
       catch (_) { employee.allowed_pages = []; }
-    }
+    }));
 
     return res.json({ success: true, data: rows });
   } catch (err) {
@@ -235,14 +244,15 @@ router.get('/:id', async (req, res) => {
     if (rows.length === 0) return res.status(404).json({ success: false, message: 'Employee not found' });
 
     const employeeData = rows[0];
-    const roles = await loadEmployeeRoles(db, employeeData.id, employeeData.role);
+    const [roles, [accessRows], [legacyRows], attendance] = await Promise.all([
+      loadEmployeeRoles(db, employeeData.id, employeeData.role),
+      db.query(`SELECT application, access_type, allowed_pages
+                FROM employee_application_access WHERE employee_id = ?`, [req.params.id]),
+      db.query(`SELECT allowed_pages FROM role_page_access WHERE employee_id = ? LIMIT 1`, [req.params.id]),
+      readAttendanceDetails(req.params.id).catch(() => null),
+    ]);
     employeeData.roles = roles;
     employeeData.role_ids = roles.map((role) => Number(role.id));
-    const [accessRows] = await db.query(`
-      SELECT application, access_type, allowed_pages
-      FROM employee_application_access
-      WHERE employee_id = ?
-    `, [req.params.id]);
     employeeData.application_access = {};
     for (const row of accessRows) {
       let allowedPages = [];
@@ -252,14 +262,9 @@ router.get('/:id', async (req, res) => {
         allowed_pages: Array.isArray(allowedPages) ? allowedPages : [],
       };
     }
-
-    const [legacyRows] = await db.query(`SELECT allowed_pages FROM role_page_access WHERE employee_id = ? LIMIT 1`, [req.params.id]);
     try { employeeData.allowed_pages = legacyRows.length ? JSON.parse(legacyRows[0].allowed_pages || '[]') : []; }
     catch (_) { employeeData.allowed_pages = []; }
-
-    // Attendance Details (from the Attendance / HRMS profile).
-    try { employeeData.attendance = await readAttendanceDetails(req.params.id); }
-    catch (e) { employeeData.attendance = null; }
+    employeeData.attendance = attendance;
 
     return res.json({ success: true, data: employeeData });
   } catch (err) {

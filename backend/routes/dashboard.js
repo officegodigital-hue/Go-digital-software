@@ -302,59 +302,12 @@ router.get('/summary/:employeeName', async (req, res) => {
   }
 
   try {
-    // 1. Assigned Clients & their allocated tasks strictly where task_assignment_id IS NOT NULL and additional_task_id IS NULL
-    const [assignedRaw] = await db.query(
-      `SELECT tl.client_name AS clientName, tl.deliverables AS task
-       FROM task_list tl
-       INNER JOIN clients c ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
-       WHERE tl.employee_name = ? 
-         AND c.is_active = 1 
-         AND tl.task_assignment_id IS NOT NULL 
-         AND (tl.additional_task_id IS NULL OR tl.additional_task_id = 0)`,
-      [employeeName]
-    );
-
-    const clientTaskMap = {};
-    assignedRaw.forEach(row => {
-      const cName = row.clientName;
-      if (!clientTaskMap[cName]) clientTaskMap[cName] = [];
-      if (row.task && !clientTaskMap[cName].includes(row.task)) {
-        clientTaskMap[cName].push(row.task);
-      }
-    });
-
-    const assignedClientsList = Object.keys(clientTaskMap).map(cName => ({
-      clientName: cName,
-      tasks: clientTaskMap[cName]
-    }));
-
-    // 2. New Clients filter (Today, This Week, This Month)
     let dateCondition = "DATE(c.created_at) = CURDATE()";
     if (filter === 'This Week') {
       dateCondition = "YEARWEEK(c.created_at, 1) = YEARWEEK(CURDATE(), 1)";
     } else if (filter === 'This Month') {
       dateCondition = "MONTH(c.created_at) = MONTH(CURDATE()) AND YEAR(c.created_at) = YEAR(CURDATE())";
     }
-
-    const [newClientsList] = await db.query(
-      `SELECT DISTINCT c.company_name AS clientName, c.created_at AS submissionDate
-       FROM clients c
-       INNER JOIN task_list tl ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
-       WHERE tl.employee_name = ? AND c.is_active = 1 AND ${dateCondition}`,
-      [employeeName]
-    );
-
-    // 3. Holded Shoots
-    const [holdedShootsList] = await db.query(
-      `SELECT tl.client_name AS clientName, tl.submission_date AS submissionDate, tti.updated_at AS holdDate
-       FROM task_list tl
-       INNER JOIN clients c ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
-       JOIN time_tracking_task_items tti ON tti.task_list_id = tl.id
-       WHERE tl.employee_name = ? AND c.is_active = 1 AND tti.status = 'ON HOLD'`,
-      [employeeName]
-    );
-
-    // 4. Inactive Clients Filter (Today, This Week, This Month based on filter)
     let inactiveDateCondition = "DATE(c.updated_at) = CURDATE()";
     if (filter === 'This Week') {
       inactiveDateCondition = "YEARWEEK(c.updated_at, 1) = YEARWEEK(CURDATE(), 1)";
@@ -362,17 +315,47 @@ router.get('/summary/:employeeName', async (req, res) => {
       inactiveDateCondition = "MONTH(c.updated_at) = MONTH(CURDATE()) AND YEAR(c.updated_at) = YEAR(CURDATE())";
     }
 
-    const [inactiveTodayList] = await db.query(
-      `SELECT DISTINCT c.company_name AS clientName, c.updated_at AS inactiveDate
-       FROM clients c
-       INNER JOIN task_list tl ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
-       WHERE tl.employee_name = ? AND c.is_active = 0 AND ${inactiveDateCondition}`,
-      [employeeName]
-    );
-
-    // Broadcast-only status information for this employee.
-    // Include task assignments even if task_list rows do not yet exist.
-    const [assignedClientStatuses] = await db.query(
+    const [
+      [assignedRaw],
+      [newClientsList],
+      [holdedShootsList],
+      [inactiveTodayList],
+      [assignedClientStatuses],
+      [summaryRows],
+    ] = await Promise.all([
+      db.query(
+        `SELECT tl.client_name AS clientName, tl.deliverables AS task
+         FROM task_list tl
+         INNER JOIN clients c ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
+         WHERE tl.employee_name = ?
+           AND c.is_active = 1
+           AND tl.task_assignment_id IS NOT NULL
+           AND (tl.additional_task_id IS NULL OR tl.additional_task_id = 0)`,
+        [employeeName]
+      ),
+      db.query(
+        `SELECT DISTINCT c.company_name AS clientName, c.created_at AS submissionDate
+         FROM clients c
+         INNER JOIN task_list tl ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
+         WHERE tl.employee_name = ? AND c.is_active = 1 AND ${dateCondition}`,
+        [employeeName]
+      ),
+      db.query(
+        `SELECT tl.client_name AS clientName, tl.submission_date AS submissionDate, tti.updated_at AS holdDate
+         FROM task_list tl
+         INNER JOIN clients c ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
+         JOIN time_tracking_task_items tti ON tti.task_list_id = tl.id
+         WHERE tl.employee_name = ? AND c.is_active = 1 AND tti.status = 'ON HOLD'`,
+        [employeeName]
+      ),
+      db.query(
+        `SELECT DISTINCT c.company_name AS clientName, c.updated_at AS inactiveDate
+         FROM clients c
+         INNER JOIN task_list tl ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
+         WHERE tl.employee_name = ? AND c.is_active = 0 AND ${inactiveDateCondition}`,
+        [employeeName]
+      ),
+      db.query(
       `SELECT DISTINCT
           c.id AS clientId,
           c.company_name AS clientName,
@@ -403,55 +386,68 @@ router.get('/summary/:employeeName', async (req, res) => {
            )
        )
        ORDER BY c.company_name`,
-      Array(9).fill(employeeName)
-    );
-    // 5. Fetch Tasks list and productivity metrics for table/charts
-    const [summaryRows] = await db.query(
-      `SELECT
-          tl.id AS task_list_id,
-          tl.client_name,
-          tl.deliverables AS task,
-          tl.duration AS estimated_duration,
-          tl.submission_date,
-          tl.no_of_rows,
-          tti.id AS tracking_item_id,
-          tti.status,
-          (
-              SELECT COALESCE(SUM(duration_secs), 0)
-              FROM time_tracking_task_items t
-              WHERE t.task_list_id = tl.id
-          ) AS total_duration_secs,
-          COALESCE(mr.manager_action,'ACTION') AS manager_action,
-          (
-              SELECT COUNT(*)
-              FROM time_tracking_task_items t
-              WHERE t.task_list_id = tl.id
-                AND t.status = 'COMPLETED'
-          ) AS completed_rows,
-          (
-              SELECT COUNT(*)
-              FROM time_tracking_task_items t
-              WHERE t.task_list_id = tl.id
-                AND t.status = 'REJECTED'
-          ) AS rejected_rows,
-          c.is_active AS client_is_active
-      FROM task_list tl
-      INNER JOIN clients c 
-          ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
-      LEFT JOIN time_tracking_task_items tti
-      ON tti.id = (
-          SELECT id
-          FROM time_tracking_task_items t
-          WHERE t.task_list_id = tl.id
-          ORDER BY t.s_no DESC
-          LIMIT 1
-      )
-      LEFT JOIN manager_review mr
-          ON mr.tracking_item_id = tti.id
-      WHERE tl.employee_name = ?
-        AND c.is_active = 1`,
-      [employeeName]
-    );
+        Array(9).fill(employeeName)
+      ),
+      db.query(
+        `SELECT
+            tl.id AS task_list_id,
+            tl.client_name,
+            tl.deliverables AS task,
+            tl.duration AS estimated_duration,
+            tl.submission_date,
+            tl.no_of_rows,
+            tti.id AS tracking_item_id,
+            tti.status,
+            (
+                SELECT COALESCE(SUM(duration_secs), 0)
+                FROM time_tracking_task_items t
+                WHERE t.task_list_id = tl.id
+            ) AS total_duration_secs,
+            COALESCE(mr.manager_action,'ACTION') AS manager_action,
+            (
+                SELECT COUNT(*)
+                FROM time_tracking_task_items t
+                WHERE t.task_list_id = tl.id
+                  AND t.status = 'COMPLETED'
+            ) AS completed_rows,
+            (
+                SELECT COUNT(*)
+                FROM time_tracking_task_items t
+                WHERE t.task_list_id = tl.id
+                  AND t.status = 'REJECTED'
+            ) AS rejected_rows,
+            c.is_active AS client_is_active
+        FROM task_list tl
+        INNER JOIN clients c
+            ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
+        LEFT JOIN time_tracking_task_items tti
+        ON tti.id = (
+            SELECT id
+            FROM time_tracking_task_items t
+            WHERE t.task_list_id = tl.id
+            ORDER BY t.s_no DESC
+            LIMIT 1
+        )
+        LEFT JOIN manager_review mr
+            ON mr.tracking_item_id = tti.id
+        WHERE tl.employee_name = ?
+          AND c.is_active = 1`,
+        [employeeName]
+      ),
+    ]);
+
+    const clientTaskMap = {};
+    assignedRaw.forEach(row => {
+      const cName = row.clientName;
+      if (!clientTaskMap[cName]) clientTaskMap[cName] = [];
+      if (row.task && !clientTaskMap[cName].includes(row.task)) {
+        clientTaskMap[cName].push(row.task);
+      }
+    });
+    const assignedClientsList = Object.keys(clientTaskMap).map(cName => ({
+      clientName: cName,
+      tasks: clientTaskMap[cName]
+    }));
 
     let approved = 0;
     let review = 0;

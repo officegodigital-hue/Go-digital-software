@@ -63,12 +63,17 @@ function formatTime(dateVal) {
 
 router.get('/:employeeName', async (req, res) => {
   const { employeeName } = req.params;
+  const limit = Math.min(parseInt(req.query.limit) || 200, 500);
+  const offset = Math.max(parseInt(req.query.offset) || 0, 0);
   try {
     const [rows] = await db.query(
-      `SELECT * FROM notifications
+      `SELECT id, sender_name, recipient_name, message, created_at,
+              is_seen, seen_at, is_favorite, is_archived
+       FROM notifications
        WHERE sender_name = ? OR recipient_name = ?
-       ORDER BY created_at DESC`,
-      [employeeName, employeeName]
+       ORDER BY created_at DESC
+       LIMIT ? OFFSET ?`,
+      [employeeName, employeeName, limit, offset]
     );
 
     const data = rows.map((r) => {

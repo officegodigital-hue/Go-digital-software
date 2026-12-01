@@ -352,25 +352,27 @@ async function projectCounts(ids) {
 async function shapeProjects(projects) {
   if (!projects.length) return [];
   const ids = projects.map((p) => p.id);
-  const [members] = await db.query(
-    `SELECT project_id, employee_id, employee_name, role_label, is_incharge
-     FROM tech_project_members WHERE project_id IN (?) ORDER BY is_incharge DESC, employee_name`,
-    [ids],
-  );
-  const [working] = await db.query(
-    `SELECT DISTINCT t.project_id, t.assigned_to_name
-     FROM tech_task_sessions s JOIN tech_tasks t ON t.id = s.task_id
-     WHERE s.ended_at IS NULL AND t.project_id IN (?)`,
-    [ids],
-  );
-  const [recorded] = await db.query(
-    `SELECT t.project_id,
-            SUM(CASE WHEN t.kind = 'TASK' THEN TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, NOW())) ELSE 0 END) AS work_seconds,
-            SUM(CASE WHEN t.kind = 'CORRECTION' THEN TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, NOW())) ELSE 0 END) AS correction_seconds
-     FROM tech_task_sessions s JOIN tech_tasks t ON t.id = s.task_id
-     WHERE t.project_id IN (?) GROUP BY t.project_id`,
-    [ids],
-  );
+  const [[members], [working], [recorded]] = await Promise.all([
+    db.query(
+      `SELECT project_id, employee_id, employee_name, role_label, is_incharge
+       FROM tech_project_members WHERE project_id IN (?) ORDER BY is_incharge DESC, employee_name`,
+      [ids],
+    ),
+    db.query(
+      `SELECT DISTINCT t.project_id, t.assigned_to_name
+       FROM tech_task_sessions s JOIN tech_tasks t ON t.id = s.task_id
+       WHERE s.ended_at IS NULL AND t.project_id IN (?)`,
+      [ids],
+    ),
+    db.query(
+      `SELECT t.project_id,
+              SUM(CASE WHEN t.kind = 'TASK' THEN TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, NOW())) ELSE 0 END) AS work_seconds,
+              SUM(CASE WHEN t.kind = 'CORRECTION' THEN TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, NOW())) ELSE 0 END) AS correction_seconds
+       FROM tech_task_sessions s JOIN tech_tasks t ON t.id = s.task_id
+       WHERE t.project_id IN (?) GROUP BY t.project_id`,
+      [ids],
+    ),
+  ]);
   const workingSet = new Set(working.map((w) => `${w.project_id}|${norm(w.assigned_to_name)}`));
   const timeByProject = new Map(recorded.map((r) => [Number(r.project_id), {
     work_seconds: Number(r.work_seconds) || 0,

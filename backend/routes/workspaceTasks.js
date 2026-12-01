@@ -175,12 +175,20 @@ async function activeClientSet() {
   return set;
 }
 
+const employeeIdCache = new Map();
+const EMPLOYEE_ID_TTL = 30000;
 async function employeeIdFor(name) {
+  const key = personKey(name);
+  if (!key) return null;
+  const cached = employeeIdCache.get(key);
+  if (cached && Date.now() - cached.at < EMPLOYEE_ID_TTL) return cached.id;
   const [rows] = await db.query(
     'SELECT id FROM employee_users WHERE LOWER(TRIM(full_name)) = LOWER(TRIM(?)) LIMIT 1',
     [name],
   );
-  return rows[0]?.id ?? null;
+  const id = rows[0]?.id ?? null;
+  employeeIdCache.set(key, { id, at: Date.now() });
+  return id;
 }
 
 // Every (assignment, role, task) where THIS employee is the person named for that role.
@@ -479,8 +487,8 @@ async function clientTeam(clientName, date = '') {
      ORDER BY id ASC`,
     [clientName],
   );
-  const idCache = new Map();
-  const team = new Map();
+
+  const lookups = [];
   for (const assignment of assignments) {
     if (date && deadlineOf(assignment) !== date) continue;
     for (const role of ROLES) {
@@ -489,26 +497,33 @@ async function clientTeam(clientName, date = '') {
         .map((p) => p.trim())
         .filter((p) => p && p.toUpperCase() !== 'NONE');
       for (const person of people) {
-        if (!idCache.has(personKey(person))) idCache.set(personKey(person), await employeeIdFor(person));
-        const personId = idCache.get(personKey(person));
-        const key = `${role.key}|${personKey(person)}`;
-        const entry = team.get(key) || { role: role.label, role_key: role.key, employee: person, tasks: [] };
         for (const task of parseTasks(assignment[role.tasks])) {
-          const list = await findTaskList(assignment.id, task.name, person, personId);
-          const rows = list ? await loadRows(list.id, !role.direct) : [];
-          const parents = rows.filter((r) => !r.parent_item_id);
-          entry.tasks.push({
-            name: task.name,
-            completed: parents.filter((r) => rowState(r) === 'APPROVED').length,
-            total: Math.max(task.count, parents.length),
-          });
+          lookups.push({ assignment, role, person, task });
         }
-        if (entry.tasks.length) team.set(key, entry);
       }
     }
   }
 
-  // Additional work on this client / date (admin, Page / Ads Handler or self added).
+  const resolved = await Promise.all(lookups.map(async ({ assignment, role, person, task }) => {
+    const personId = await employeeIdFor(person);
+    const list = await findTaskList(assignment.id, task.name, person, personId);
+    const rows = list ? await loadRows(list.id, !role.direct) : [];
+    return { role, person, task, rows };
+  }));
+
+  const team = new Map();
+  for (const { role, person, task, rows } of resolved) {
+    const key = `${role.key}|${personKey(person)}`;
+    const entry = team.get(key) || { role: role.label, role_key: role.key, employee: person, tasks: [] };
+    const parents = rows.filter((r) => !r.parent_item_id);
+    entry.tasks.push({
+      name: task.name,
+      completed: parents.filter((r) => rowState(r) === 'APPROVED').length,
+      total: Math.max(task.count, parents.length),
+    });
+    if (entry.tasks.length) team.set(key, entry);
+  }
+
   const extra = new Map();
   try {
     const params = [clientName];
@@ -523,11 +538,15 @@ async function clientTeam(clientName, date = '') {
        ORDER BY id ASC`,
       params,
     );
-    for (const list of lists) {
-      if (!list.employee_name) continue;
-      const rows = await loadRows(list.id, false);
+    const extraData = await Promise.all(lists.filter((l) => l.employee_name).map(async (list) => {
+      const [rows, by] = await Promise.all([
+        loadRows(list.id, false),
+        assignedByFor(list.id, clientName),
+      ]);
+      return { list, rows, by };
+    }));
+    for (const { list, rows, by } of extraData) {
       const parents = rows.filter((r) => !r.parent_item_id);
-      const by = await assignedByFor(list.id, clientName);
       const key = personKey(list.employee_name);
       const entry = extra.get(key) || {
         role: 'Additional task',
@@ -566,11 +585,13 @@ router.get('/cards', async (req, res) => {
       return cards.get(key);
     };
 
-    for (const { assignment, role, task } of await employeeAssignments(employee)) {
+    const assignmentItems = await employeeAssignments(employee);
+    const assignmentData = await Promise.all(assignmentItems.map(async ({ assignment, role, task }) => {
       const taskList = await findTaskList(assignment.id, task.name, employee, employeeId);
       const rows = taskList ? await loadRows(taskList.id, !role.direct) : [];
-      // Designer / Video / Website work finished in the old Assigned Task page
-      // without a Content Calendar share → nothing left to do here, hide it.
+      return { assignment, role, task, taskList, rows };
+    }));
+    for (const { assignment, role, task, taskList, rows } of assignmentData) {
       if (!role.direct && rows.length && rows.every((r) =>
         Number(r.content_calendar_assigned) !== 1 && !r.parent_item_id &&
         ['IN REVIEW', 'APPROVED'].includes(rowState(r)))) {
@@ -578,10 +599,8 @@ router.get('/cards', async (req, res) => {
       }
       const card = cardFor(assignment.client_name, deadlineOf(assignment));
       cardByAssignment.set(String(assignment.id), card);
-      // Package + monthly maintain day (from Tasks Assign) for the client card.
       card.package = card.package || String(assignment.deliverables || '').trim();
       card.maintenance_day = card.maintenance_day || maintenanceDay(assignment.maintenance_date);
-      // Latest assignment time → the "NEW" ribbon on the card.
       const created = assignment.created_at ? new Date(assignment.created_at) : null;
       if (created && !Number.isNaN(created.getTime()) &&
           (!card.assigned_at || created > new Date(card.assigned_at))) {
@@ -601,10 +620,23 @@ router.get('/cards', async (req, res) => {
 
     const coveredIds = new Set();
     for (const card of cards.values()) for (const t of card.tasks) if (t.task_list_id) coveredIds.add(t.task_list_id);
-    for (const list of await reassignedLists(employee, employeeId, coveredIds)) {
-      const rows = await loadRows(list.id, true);
+
+    const [reassignedRaw, additionalRaw] = await Promise.all([
+      reassignedLists(employee, employeeId, coveredIds),
+      additionalLists(employee, employeeId),
+    ]);
+    const [reassignedData, additionalData] = await Promise.all([
+      Promise.all(reassignedRaw.map(async (list) => {
+        const [rows, by] = await Promise.all([loadRows(list.id, true), assignedByFor(list.id, list.client_name)]);
+        return { list, rows, by };
+      })),
+      Promise.all(additionalRaw.map(async (list) => {
+        const [rows, by] = await Promise.all([loadRows(list.id, false), assignedByFor(list.id, list.client_name)]);
+        return { list, rows, by };
+      })),
+    ]);
+    for (const { list, rows, by } of reassignedData) {
       const card = cardFor(list.client_name, dateKey(list.due));
-      const by = await assignedByFor(list.id, list.client_name);
       markAdditional(card, by);
       card.tasks.push({
         key: `reassigned:${list.id}`,
@@ -619,11 +651,8 @@ router.get('/cards', async (req, res) => {
         ...countStates(rows, rows.length),
       });
     }
-
-    for (const list of await additionalLists(employee, employeeId)) {
-      const rows = await loadRows(list.id, false);
+    for (const { list, rows, by } of additionalData) {
       const card = cardFor(list.client_name, dateKey(list.submission_date));
-      const by = await assignedByFor(list.id, list.client_name);
       markAdditional(card, by || { name: 'Admin', role: '' });
       card.tasks.push({
         key: `additional:${list.id}`,
@@ -673,27 +702,33 @@ router.get('/cards', async (req, res) => {
       console.error('cards: content calendar summary failed:', err.message);
     }
 
-    // Ads / Page Handler: how much team work on this client+date waits for them.
-    // A Page / Ads Handler by role also reviews the additional tasks they added.
     const roleHandler = await isPageAdsHandler(employee);
     const reviewerClients = new Set();
-    for (const card of cards.values()) {
-      if (!reviewerClients.has(norm(card.client_name))) {
-        const ids = roleHandler ? [true] : await reviewerAssignmentIds(employee, card.client_name);
-        if (ids.length) reviewerClients.add(norm(card.client_name));
+    if (roleHandler) {
+      for (const card of cards.values()) reviewerClients.add(norm(card.client_name));
+    } else {
+      const uniqueClients = [...new Set([...cards.values()].map((c) => norm(c.client_name)))];
+      const reviewChecks = await Promise.all(uniqueClients.map(async (cn) => {
+        const original = [...cards.values()].find((c) => norm(c.client_name) === cn);
+        const ids = await reviewerAssignmentIds(employee, original.client_name);
+        return { cn, hasReview: ids.length > 0 };
+      }));
+      for (const { cn, hasReview } of reviewChecks) {
+        if (hasReview) reviewerClients.add(cn);
       }
     }
-    for (const card of cards.values()) {
-      card.to_review = 0;
-      if (!reviewerClients.has(norm(card.client_name))) continue;
-      const review = await buildReview(employee, card.client_name, card.submission_date, roleHandler);
-      card.to_review = review.team.filter((r) => r.review_state === 'PENDING').length;
-    }
 
-    // Whole team on each card (all roles, people and categories).
-    for (const card of cards.values()) {
-      card.team = await clientTeam(card.client_name, card.submission_date);
-    }
+    const cardArray = [...cards.values()];
+    await Promise.all(cardArray.map(async (card) => {
+      const [review, team] = await Promise.all([
+        reviewerClients.has(norm(card.client_name))
+          ? buildReview(employee, card.client_name, card.submission_date, roleHandler)
+          : null,
+        clientTeam(card.client_name, card.submission_date),
+      ]);
+      card.to_review = review ? review.team.filter((r) => r.review_state === 'PENDING').length : 0;
+      card.team = team;
+    }));
 
     const data = [...cards.values()].filter((c) => c.tasks.length > 0).sort(
       (a, b) => a.client_name.localeCompare(b.client_name) ||
@@ -712,11 +747,14 @@ async function buildMyTasks(employee, client, date) {
     const items = (await employeeAssignments(employee, client))
       .filter(({ assignment }) => !date || deadlineOf(assignment) === date);
 
-    for (const { assignment, role, task } of items) {
+    const fetched = await Promise.all(items.map(async ({ assignment, role, task }) => {
       const taskList = role.direct
         ? await ensureHandlerRows(assignment, task, employee, employeeId)
         : await findTaskList(assignment.id, task.name, employee, employeeId);
       const rows = taskList ? shapeRows(await loadRows(taskList.id, !role.direct)) : [];
+      return { assignment, role, task, taskList, rows };
+    }));
+    for (const { assignment, role, task, taskList, rows } of fetched) {
       groups.push({
         key: `${assignment.id}:${role.key}:${task.taskIndex}`,
         task_list_id: taskList?.id ?? null,
@@ -726,8 +764,6 @@ async function buildMyTasks(employee, client, date) {
         deliverable: task.name,
         nested: Boolean(role.nested),
         rich: Boolean(role.rich),
-        // Page / Ads Handler, Developer, UI/UX: the employee writes the
-        // headline / description and sets the submit date themselves.
         editable_content: Boolean(role.direct),
         assigned_count: task.count,
         awaiting_handoff: !role.direct && rows.length === 0,
@@ -737,13 +773,33 @@ async function buildMyTasks(employee, client, date) {
     }
 
     const covered = new Set(groups.map((g) => g.task_list_id).filter(Boolean));
-    for (const list of await reassignedLists(employee, employeeId, covered, client)) {
-      if (date && dateKey(list.due) !== date) continue;
-      const [[src]] = await db.query(
-        `SELECT source_role FROM content_calendar WHERE task_item_id IN
-           (SELECT id FROM time_tracking_task_items WHERE task_list_id = ?) LIMIT 1`,
-        [list.id],
-      );
+    const [reassignedRaw, additionalRaw] = await Promise.all([
+      reassignedLists(employee, employeeId, covered, client),
+      additionalLists(employee, employeeId, client),
+    ]);
+    const reassignedFiltered = reassignedRaw.filter((list) => !date || dateKey(list.due) === date);
+    const additionalFiltered = additionalRaw.filter((list) => !date || dateKey(list.submission_date) === date);
+    const [reassignedData, additionalData] = await Promise.all([
+      Promise.all(reassignedFiltered.map(async (list) => {
+        const [[src], rows] = await Promise.all([
+          db.query(
+            `SELECT source_role FROM content_calendar WHERE task_item_id IN
+               (SELECT id FROM time_tracking_task_items WHERE task_list_id = ?) LIMIT 1`,
+            [list.id],
+          ),
+          loadRows(list.id, true),
+        ]);
+        return { list, src: src[0], rows };
+      })),
+      Promise.all(additionalFiltered.map(async (list) => {
+        const [raw, by] = await Promise.all([
+          loadRows(list.id, false),
+          assignedByFor(list.id, list.client_name),
+        ]);
+        return { list, raw, by };
+      })),
+    ]);
+    for (const { list, src, rows } of reassignedData) {
       groups.push({
         key: `reassigned:${list.id}`,
         task_list_id: list.id,
@@ -756,16 +812,11 @@ async function buildMyTasks(employee, client, date) {
         assigned_count: Number(list.no_of_rows) || 0,
         awaiting_handoff: false,
         submission_date: dateKey(list.due),
-        rows: shapeRows(await loadRows(list.id, true)),
+        rows: shapeRows(rows),
       });
     }
-
-    for (const list of await additionalLists(employee, employeeId, client)) {
-      if (date && dateKey(list.submission_date) !== date) continue;
-      const raw = await loadRows(list.id, false);
-      // Rows this employee added themselves (Add Additional Task) → can edit.
+    for (const { list, raw, by } of additionalData) {
       const selfAdded = raw.length > 0 && raw.every((r) => personKey(r.cc_assigned_by_name) === personKey(employee));
-      const by = await assignedByFor(list.id, list.client_name);
       groups.push({
         key: `additional:${list.id}`,
         task_list_id: list.id,
@@ -1437,14 +1488,28 @@ router.get('/live', async (req, res) => {
   }
   try {
     const employeeId = await employeeIdFor(employee);
-    const [rows] = await db.query(
-      `${ROW_SELECT}
-       WHERE (tl.employee_id = ? OR LOWER(TRIM(tl.employee_name)) = LOWER(TRIM(?)))
-         AND LOWER(TRIM(tl.client_name)) = LOWER(TRIM(?))
-         AND (tti.start_time IS NOT NULL OR tti.status <> 'IDLE')
-       ORDER BY tti.s_no ASC, tti.sub_no ASC, tti.id ASC`,
-      [employeeId ?? -1, employee, client],
-    );
+    const [[rows], [cc]] = await Promise.all([
+      db.query(
+        `${ROW_SELECT}
+         WHERE (tl.employee_id = ? OR LOWER(TRIM(tl.employee_name)) = LOWER(TRIM(?)))
+           AND LOWER(TRIM(tl.client_name)) = LOWER(TRIM(?))
+           AND (tti.start_time IS NOT NULL OR tti.status <> 'IDLE')
+         ORDER BY tti.s_no ASC, tti.sub_no ASC, tti.id ASC`,
+        [employeeId ?? -1, employee, client],
+      ),
+      db.query(
+        `SELECT id, deliverable, source_assignment_id, source_role, source_task_index,
+                source_row_number, submit_date, cc_status, cc_duration_secs, cc_started_at,
+                cc_hold_reason, cc_last_activity_at, cc_handoff_at, assigned_to_name,
+                cc_prepared_by_name
+         FROM content_calendar
+         WHERE LOWER(TRIM(client_name)) = LOWER(TRIM(?))
+           AND source_assignment_id IS NOT NULL AND source_active = 1
+           AND (cc_prepared_by_id = ? OR LOWER(TRIM(cc_prepared_by_name)) = LOWER(TRIM(?)))
+         ORDER BY source_assignment_id, source_role, source_task_index, source_row_number`,
+        [client, employeeId ?? -1, employee],
+      ),
+    ]);
     const tasks = shapeRows(
       rows.filter((r) => !date || dueKey(r) === date),
     ).map((r) => ({
@@ -1463,19 +1528,6 @@ router.get('/live', async (req, res) => {
       review_action: r.manager_action,
       rows: 1,
     }));
-
-    const [cc] = await db.query(
-      `SELECT id, deliverable, source_assignment_id, source_role, source_task_index,
-              source_row_number, submit_date, cc_status, cc_duration_secs, cc_started_at,
-              cc_hold_reason, cc_last_activity_at, cc_handoff_at, assigned_to_name,
-              cc_prepared_by_name
-       FROM content_calendar
-       WHERE LOWER(TRIM(client_name)) = LOWER(TRIM(?))
-         AND source_assignment_id IS NOT NULL AND source_active = 1
-         AND (cc_prepared_by_id = ? OR LOWER(TRIM(cc_prepared_by_name)) = LOWER(TRIM(?)))
-       ORDER BY source_assignment_id, source_role, source_task_index, source_row_number`,
-      [client, employeeId ?? -1, employee],
-    );
     const sheets = new Map();
     for (const r of cc) {
       if (date && dateKey(r.submit_date) !== date) continue;
@@ -1893,29 +1945,33 @@ router.get('/dashboard', async (req, res) => {
         };
       });
 
-    // Merge the developer's Tech Workspace tasks so they appear in the same
-    // Pending / This Week / Rework tables as digital-marketing work.
-    tasks.push(...await techDashboard(employee, weekFrom, todayKey));
+    const wantHandler = String(req.query.handler) === '1';
+    const [techItems, reviewerIds] = await Promise.all([
+      techDashboard(employee, weekFrom, todayKey),
+      wantHandler ? reviewerAssignmentIds(employee, null) : [],
+    ]);
+    tasks.push(...techItems);
 
-    // Task Review + Content Calendar: Page / Ads Handler only (app sends handler=1).
-    const reviewerIds = String(req.query.handler) === '1'
-      ? await reviewerAssignmentIds(employee, null)
-      : [];
     const isHandler = reviewerIds.length > 0;
-    let allSheets = [];
+    const [allSheets, reviewResult] = await Promise.all([
+      isHandler
+        ? employeeSheets(employee, null, { includeStartable: true })
+        : [],
+      isHandler
+        ? buildReview(employee, null, '')
+        : { team: [] },
+    ]);
     if (isHandler) {
-      allSheets = (await employeeSheets(employee, null, { includeStartable: true })).map((sh) => ({
-        ...sh,
-        display_no: `${sh.calendar_ids.length} rows`,
-        overdue: sh.status !== 'ASSIGNED' && !!due(sh) && due(sh) < todayKey,
-      }));
+      allSheets.forEach((sh) => {
+        sh.display_no = `${sh.calendar_ids.length} rows`;
+        sh.overdue = sh.status !== 'ASSIGNED' && !!due(sh) && due(sh) < todayKey;
+      });
     }
     const sheets = allSheets.filter((sh) => sh.status !== 'ASSIGNED');
 
     let reviewPending = [];
     if (isHandler) {
-      const review = await buildReview(employee, null, '');
-      reviewPending = review.team
+      reviewPending = reviewResult.team
         .filter((r) => r.review_state === 'PENDING' && r.state === 'IN REVIEW')
         .map((r) => ({
           kind: 'REVIEW',
@@ -2460,36 +2516,44 @@ async function collectWork({ client = null, date = '', employee = null, months =
         }
       }
 
-      for (const person of splitPeople(a[role.emp])) {
-        if (employee && personKey(person) !== personKey(employee)) continue;
-        const personId = await idOf(person);
+      const people = splitPeople(a[role.emp])
+        .filter((person) => !employee || personKey(person) === personKey(employee));
+      const personLookups = [];
+      for (const person of people) {
         for (const task of tasks) {
-          const list = await findTaskList(a.id, task.name, person, personId);
-          const rows = list ? await loadRows(list.id, !role.direct) : [];
-          const parents = rows.filter((r) => !r.parent_item_id);
-          const starts = rows.map((r) => r.start_time).filter(Boolean).map((t) => new Date(t));
-          let assignedAt = a.created_at;
-          if (!role.direct) {
-            const handoffs = (ccBySource.get(`${a.id}:${role.key}:${task.taskIndex}`) || [])
-              .map((r) => r.cc_handoff_at).filter(Boolean).map((t) => new Date(t));
-            assignedAt = handoffs.length ? new Date(Math.min(...handoffs)) : null;
-          }
-          work.push({
-            assignment: a,
-            due,
-            role,
-            person,
-            task,
-            list,
-            rows,
-            total: Math.max(task.count, parents.length),
-            done: parents.filter((r) => r.complete_time ||
-              ['IN REVIEW', 'APPROVED'].includes(rowState(r))).length,
-            started: starts.length > 0,
-            started_at: starts.length ? new Date(Math.min(...starts)) : null,
-            assigned_at: assignedAt,
-          });
+          personLookups.push({ a, due, role, person, task });
         }
+      }
+      const fetched = await Promise.all(personLookups.map(async ({ a: assign, due: d, role: r, person, task }) => {
+        const personId = await idOf(person);
+        const list = await findTaskList(assign.id, task.name, person, personId);
+        const rows = list ? await loadRows(list.id, !r.direct) : [];
+        return { a: assign, due: d, role: r, person, task, list, rows };
+      }));
+      for (const { a: assign, due: d, role: r, person, task, list, rows } of fetched) {
+        const parents = rows.filter((row) => !row.parent_item_id);
+        const starts = rows.map((row) => row.start_time).filter(Boolean).map((t) => new Date(t));
+        let assignedAt = assign.created_at;
+        if (!r.direct) {
+          const handoffs = (ccBySource.get(`${assign.id}:${r.key}:${task.taskIndex}`) || [])
+            .map((row) => row.cc_handoff_at).filter(Boolean).map((t) => new Date(t));
+          assignedAt = handoffs.length ? new Date(Math.min(...handoffs)) : null;
+        }
+        work.push({
+          assignment: assign,
+          due: d,
+          role: r,
+          person,
+          task,
+          list,
+          rows,
+          total: Math.max(task.count, parents.length),
+          done: parents.filter((row) => row.complete_time ||
+            ['IN REVIEW', 'APPROVED'].includes(rowState(row))).length,
+          started: starts.length > 0,
+          started_at: starts.length ? new Date(Math.min(...starts)) : null,
+          assigned_at: assignedAt,
+        });
       }
     }
   }
