@@ -87,7 +87,7 @@ class _AdminCard {
     return due.isBefore(today);
   }
 
-  String? get ribbon => isPastSubmitDate ? 'LATE' : client.ribbon;
+  String get ribbon => isPastSubmitDate ? 'LATE' : (client.ribbon ?? 'PENDING');
 }
 
 /// One client = one card in the list; opening it shows ONLY the current card
@@ -607,7 +607,6 @@ class _AdminWorkspacePageState extends State<AdminWorkspacePage> {
       }
       if (_ribbonFilter == 'ALL') return true;
       if (_ribbonFilter == 'CURRENT') return c.isCurrent;
-      if (_ribbonFilter == 'PENDING') return c.ribbon == null;
       return c.ribbon == _ribbonFilter;
     }).toList();
     int byDate(_AdminCard a, _AdminCard b) =>
@@ -820,7 +819,6 @@ class _AdminWorkspacePageState extends State<AdminWorkspacePage> {
     int countFor(String f) => switch (f) {
       'ALL' => heads.length,
       'CURRENT' => heads.where((c) => c.isCurrent).length,
-      'PENDING' => heads.where((c) => c.ribbon == null).length,
       _ => heads.where((c) => c.ribbon == f).length,
     };
     final visible = _visible(heads);
@@ -1190,7 +1188,7 @@ class _AdminWorkspacePageState extends State<AdminWorkspacePage> {
                   )
                 : null,
             child: _RibbonedCard(
-              ribbon: card.ribbon,
+              ribbon: card.ribbon == 'PENDING' ? null : card.ribbon,
               child: _ClientCard(
                 client: card.client,
                 showMeta: showMeta,

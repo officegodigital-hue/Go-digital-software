@@ -267,23 +267,28 @@ test('PowerPoint includes Instagram screenshots and keeps named poster slots', a
   showcase.addText('Creative Showcase');
   showcase.addText('{{SCREENSHOT:CREATIVE_SHOWCASE}}', { x: 1, y: 1, w: 3, h: 3 });
   showcase.addText('{{SCREENSHOT:CREATIVE_SHOWCASE}}', { x: 5, y: 1, w: 3, h: 3 });
+  showcase.addText('{{SCREENSHOT:CREATIVE_SHOWCASE_VIDEO_4}}', { x: 1, y: 4, w: 3, h: 1 });
   const image = { bytesBase64: onePixelPng, mimeType: 'image/png' };
   const deck = await fillPowerPointTemplate(await source.write('nodebuffer'), {
+    companyLogo: image,
     selectedProviders: ['CREATIVE_SHOWCASE'],
     screenshots: [
       { ...image, provider: 'INSTAGRAM' },
       { ...image, provider: 'INSTAGRAM' },
       { ...image, provider: 'CREATIVE_SHOWCASE', slot: 'Poster 2' },
       { ...image, provider: 'CREATIVE_SHOWCASE', slot: 'Poster 4' },
+      { ...image, provider: 'CREATIVE_SHOWCASE', slot: 'Poster 8' },
     ],
   });
   const zip = await JSZip.loadAsync(deck);
   const presentation = await zip.file('ppt/presentation.xml').async('string');
   assert.equal([...presentation.matchAll(/<p:sldId\b/g)].length, 5);
   const readSlide = (number) => zip.file('ppt/slides/slide' + number + '.xml').async('string');
+  assert.match(await readSlide(1), /Report screenshot CLIENT_LOGO/);
   assert.match(await readSlide(2), /<p:pic>/);
   const creative = await readSlide(3);
-  assert.equal([...creative.matchAll(/<p:pic>/g)].length, 1);
+  assert.equal([...creative.matchAll(/<p:pic>/g)].length, 2);
+  assert.match(creative, /Report screenshot CREATIVE_SHOWCASE_POSTER_8/);
   assert.match(creative, /<a:off x="4572000" y="914400"\/>/);
   assert.match(await readSlide(4), /Instagram Dashboard.*<p:pic>/);
   assert.match(await readSlide(5), /Creative Showcase - Poster 4.*<p:pic>/);

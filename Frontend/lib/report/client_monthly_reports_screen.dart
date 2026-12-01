@@ -7,6 +7,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 
 import 'clients_full_report_screen.dart';
 import 'report_brand.dart';
@@ -20,7 +21,10 @@ const _muted = Color(0xFF64748B);
 const _blue = Color(0xFF0E63E6);
 const _sky = Color(0xFF35A4FF);
 const _lineBlue = Color(0xFFDCE8FB);
-const _paleBlue = Color(0xFFF1F7FF);
+typedef _MonthlyData = ({
+  List<Map<String, dynamic>> reports,
+  List<Map<String, dynamic>> submissions,
+});
 
 const _brandGrad = LinearGradient(
   begin: Alignment.topLeft,
@@ -77,6 +81,7 @@ class ClientMonthlyReportsScreen extends StatefulWidget {
     required this.client,
     this.canManageReports = false,
     this.embedded = false,
+    this.initialMonth,
   });
 
   /// The client row map: expects `name`, optionally `assignedTasks`,
@@ -87,6 +92,7 @@ class ClientMonthlyReportsScreen extends StatefulWidget {
   /// True when opened inside the report shell (which provides the top bar and
   /// back button), so this screen omits its own AppBar.
   final bool embedded;
+  final DateTime? initialMonth;
 
   @override
   State<ClientMonthlyReportsScreen> createState() =>
@@ -96,8 +102,13 @@ class ClientMonthlyReportsScreen extends StatefulWidget {
 class _ClientMonthlyReportsScreenState
     extends State<ClientMonthlyReportsScreen> {
   final _service = const FullReportService();
-  late Future<List<Map<String, dynamic>>> _reportsFuture;
-  late Future<List<Map<String, dynamic>>> _submissionsFuture;
+  late Future<_MonthlyData> _monthlyFuture;
+  String? _editedLogoBase64;
+  String? _editedLogoMimeType;
+  String? get _logoBase64 =>
+      _editedLogoBase64 ??
+      (widget.client['logoBase64'] ?? widget.client['companyLogoBase64'])
+          ?.toString();
 
   String get _name => widget.client['name']?.toString() ?? 'Client';
 
@@ -142,16 +153,225 @@ class _ClientMonthlyReportsScreenState
     });
   }
 
-  List<dynamic> _tasksForReportMonth(Map<String, dynamic> report) {
-    final month = int.tryParse('${report['report_month'] ?? ''}');
-    final year = int.tryParse('${report['report_year'] ?? ''}');
-    if (month == null || year == null) return const [];
-    for (final assignment in _assignmentMonths) {
-      if (assignment.month == month && assignment.year == year) {
-        return assignment.tasks;
+  List<dynamic> _tasksForMonth(DateTime month) => _assignmentMonths
+      .where((row) => row.year == month.year && row.month == month.month)
+      .expand((row) => row.tasks)
+      .toList();
+
+  bool _isMonth(Map<String, dynamic> row, DateTime month) =>
+      '${row['report_month']}' == '${month.month}' &&
+      '${row['report_year']}' == '${month.year}';
+
+  String _monthStatus(DateTime month, _MonthlyData data) {
+    final submissions = data.submissions
+        .where((row) => _isMonth(row, month))
+        .toList();
+    final tasks = _tasksForMonth(month);
+    final platforms = providersFromTaskNames(tasks);
+    if (platforms.isNotEmpty &&
+        submissions.any(
+          (row) => (row['providers'] as List?)?.isNotEmpty ?? false,
+        )) {
+      final states = platforms
+          .map((provider) => _platformState(provider, submissions))
+          .toSet();
+      if (states.contains('Rejected')) return 'Rejected';
+      if (!states.contains('Pending upload')) {
+        return states.contains('Submitted') ? 'Submitted' : 'Approved';
       }
+    } else if (submissions.isNotEmpty) {
+      return switch (submissions.first['status']) {
+        'approved' => 'Approved',
+        'rejected' => 'Rejected',
+        _ => 'Submitted',
+      };
     }
-    return const [];
+    final dates =
+        tasks
+            .whereType<Map>()
+            .map((row) => DateTime.tryParse('${row['deadline']}'))
+            .whereType<DateTime>()
+            .toList()
+          ..sort();
+    if (dates.isNotEmpty) {
+      final due = dates.first;
+      final now = DateTime.now();
+      final days = DateTime.utc(
+        due.year,
+        due.month,
+        due.day,
+      ).difference(DateTime.utc(now.year, now.month, now.day)).inDays;
+      if (days < 0) return 'Overdue';
+      if (days == 0) return 'Due today';
+      if (days <= 5) return 'Due soon';
+    }
+    return 'Pending upload';
+  }
+
+  Widget _monthGrid(List<Widget> cards) => LayoutBuilder(
+    builder: (context, constraints) {
+      final columns = (constraints.maxWidth / 260).floor().clamp(1, 5).toInt();
+      final width = ((constraints.maxWidth - 12 * (columns - 1)) / columns)
+          .clamp(0, 320)
+          .toDouble();
+      return Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        children: [
+          for (final card in cards)
+            SizedBox(width: width, height: width, child: card),
+        ],
+      );
+    },
+  );
+
+  Future<void> _openMonth(DateTime month) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) {
+          return StatefulBuilder(
+            builder: (context, refreshMonth) {
+              return Scaffold(
+                appBar: AppBar(
+                  title: Text(
+                    '$_name · ${_monthLabel(month.month, month.year)}',
+                  ),
+                ),
+                body: FutureBuilder<_MonthlyData>(
+                  future: _monthlyFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError)
+                      return const Center(
+                        child: Text('Could not load reports.'),
+                      );
+                    final data = snapshot.data;
+                    if (data == null)
+                      return const Center(child: CircularProgressIndicator());
+                    final period = _monthLabel(month.month, month.year);
+                    final submissions = data.submissions
+                        .where((row) => _isMonth(row, month))
+                        .toList();
+                    final providers = providersFromTaskNames(_assignedTasks);
+                    final submittedPlatforms = providers.where((provider) {
+                      final status = _platformState(provider, submissions);
+                      return status == 'Submitted' || status == 'Approved';
+                    }).length;
+                    return ListView(
+                      padding: const EdgeInsets.all(20),
+                      children: [
+                        if (providers.isNotEmpty) ...[
+                          SectionTitle(
+                            title: 'Platforms',
+                            subtitle: '$submittedPlatforms of ${providers.length} platforms submitted',
+                            icon: Icons.dashboard_outlined,
+                          ),
+                          const SizedBox(height: 12),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 320),
+                            child: LinearProgressIndicator(
+                              value: submittedPlatforms / providers.length,
+                              semanticsLabel: 'Reporting platforms submitted',
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final provider in providers)
+                                Chip(
+                                  avatar: ProviderLogo(
+                                    provider: provider,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    '${provider.label} · ${_platformState(provider, submissions)}',
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 20),
+                        ],
+                        _monthGrid([
+                          _NewReportCard(
+                            onTap: () async {
+                              await _newReport(
+                                month: month.month,
+                                year: month.year,
+                              );
+                              if (context.mounted) refreshMonth(() {});
+                            },
+                          ),
+                          for (final submission in submissions)
+                            _SubmissionCard(
+                              submission: submission,
+                              tasks:
+                                  submission['providers'] as List? ??
+                                  _assignedTasks,
+                              onPreview: () => _previewSubmission(
+                                (submission['id'] as num).toInt(),
+                                period,
+                              ),
+                              onDownload: submission['status'] == 'approved'
+                                  ? () => _downloadSubmission(
+                                      (submission['id'] as num).toInt(),
+                                      period,
+                                    )
+                                  : null,
+                              onEdit: submission['can_edit'] == true
+                                  ? () async {
+                                      await _newReport(
+                                        month: month.month,
+                                        year: month.year,
+                                        reviseSubmissionId:
+                                            (submission['id'] as num).toInt(),
+                                      );
+                                      if (context.mounted) refreshMonth(() {});
+                                    }
+                                  : null,
+                            ),
+                        ]),
+                        for (final report in data.reports.where(
+                          (row) => _isMonth(row, month),
+                        ))
+                          ListTile(
+                            title: Text('${report['file_name']}'),
+                            subtitle: Text(
+                              'Saved report · ${_dateLabel(report['created_at'])}',
+                            ),
+                            onTap: () => _openPreview(report),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+    if (mounted) await _refresh();
+  }
+
+  String _platformState(
+    ReportProvider provider,
+    List<Map<String, dynamic>> submissions,
+  ) {
+    for (final submission in submissions) {
+      final included = submission['providers'];
+      if (included is! List ||
+          !providersFromTaskNames(
+            included,
+          ).any((item) => item.key == provider.key))
+        continue;
+      return switch (submission['status']) {
+        'approved' => 'Approved',
+        'rejected' => 'Rejected',
+        _ => 'Submitted',
+      };
+    }
+    return 'Pending upload';
   }
 
   @override
@@ -161,7 +381,7 @@ class _ClientMonthlyReportsScreenState
   }
 
   void _reload() {
-    _reportsFuture = _service
+    final reports = _service
         .clientReportHistory(companyName: _name)
         .then(
           (reports) => reports
@@ -169,16 +389,21 @@ class _ClientMonthlyReportsScreenState
               .map((e) => Map<String, dynamic>.from(e))
               .toList(),
         );
-    // The employee's own submissions for this client: who passed what, when,
-    // and whether an admin approved / rejected it (or it is still pending).
-    _submissionsFuture = _service
-        .listSubmissions(company: _name)
-        .catchError((_) => <Map<String, dynamic>>[]);
+    // A shared client workspace shows submissions from either assigned handler.
+    final submissions = _service.listSubmissions(company: _name);
+    _monthlyFuture = Future.wait([
+      reports,
+      submissions,
+    ]).then((items) => (reports: items[0], submissions: items[1]));
   }
 
   Future<void> _refresh() async {
     setState(_reload);
-    await _reportsFuture.catchError((_) => <Map<String, dynamic>>[]);
+    try {
+      await _monthlyFuture;
+    } catch (_) {
+      // The monthly view shows the load error.
+    }
   }
 
   void _toast(String message) {
@@ -191,6 +416,7 @@ class _ClientMonthlyReportsScreenState
 
   ImageProvider? get _logo {
     final encoded =
+        _editedLogoBase64 ??
         widget.client['logoBase64']?.toString() ??
         widget.client['companyLogoBase64']?.toString();
     if (encoded == null || encoded.isEmpty) return null;
@@ -198,6 +424,42 @@ class _ClientMonthlyReportsScreenState
       return MemoryImage(base64Decode(encoded));
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<void> _changeLogo() async {
+    final selection = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
+      withData: true,
+    );
+    final file = selection?.files.single;
+    final bytes = file?.bytes;
+    if (bytes == null || bytes.isEmpty) return;
+    if (bytes.length > 5 * 1024 * 1024) {
+      _toast('Choose a client logo smaller than 5 MB.');
+      return;
+    }
+    final ext = (file?.extension ?? '').toLowerCase();
+    final mime = switch (ext) {
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'webp' => 'image/webp',
+      _ => 'image/png',
+    };
+    try {
+      await _service.saveClientProfile(
+        _name,
+        logoBase64: base64Encode(bytes),
+        logoMimeType: mime,
+      );
+      if (!mounted) return;
+      setState(() {
+        _editedLogoBase64 = base64Encode(bytes);
+        _editedLogoMimeType = mime;
+      });
+      _toast('Client logo updated.');
+    } catch (error) {
+      _toast(error.toString());
     }
   }
 
@@ -306,6 +568,7 @@ class _ClientMonthlyReportsScreenState
   }
 
   Future<void> _newReport({
+    int? reviseSubmissionId,
     int? month,
     int? year,
     List<dynamic>? assignedTasks,
@@ -316,16 +579,17 @@ class _ClientMonthlyReportsScreenState
       'name': _name,
       'reportMonth': month ?? now.month,
       'reportYear': year ?? now.year,
-      'assignedTasks': assignedTasks ?? widget.client['assignedTasks'],
+      // The selected month chooses the report period; the upload workspace
+      // always receives every platform configured for this shared client.
+      'assignedTasks': widget.client['assignedTasks'] ?? assignedTasks,
       'assignedHandlers': widget.client['assignedHandlers'],
       'existingReports': const <dynamic>[],
       'canManageReports': widget.canManageReports,
-      if ((widget.client['logoBase64'] ?? widget.client['companyLogoBase64']) !=
-          null)
-        'companyLogoBase64':
-            widget.client['logoBase64'] ?? widget.client['companyLogoBase64'],
-      if (widget.client['logoMimeType'] != null)
-        'companyLogoMimeType': widget.client['logoMimeType'],
+      'enforcePlatformOwnership': !widget.canManageReports,
+      if (reviseSubmissionId != null) 'reviseSubmissionId': reviseSubmissionId,
+      if (_logoBase64 != null) 'companyLogoBase64': _logoBase64,
+      'companyLogoMimeType':
+          _editedLogoMimeType ?? widget.client['logoMimeType'],
     };
     await Navigator.push<void>(
       context,
@@ -333,7 +597,7 @@ class _ClientMonthlyReportsScreenState
         builder: (_) => ClientsFullReportScreen(business: business),
       ),
     );
-    if (mounted) _refresh();
+    if (mounted) await _refresh();
   }
 
   @override
@@ -350,8 +614,34 @@ class _ClientMonthlyReportsScreenState
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
             children: [
               FadeSlideIn(child: _header(providers)),
+              if (_assignedTasks.whereType<Map>().any(
+                (row) => row['employee'] != null,
+              )) ...[
+                const SizedBox(height: 16),
+                ExpansionTile(
+                  title: const Text('Platform assignments'),
+                  initiallyExpanded: false,
+                  children: [
+                    for (final task in _assignedTasks.whereType<Map>())
+                      if (task['employee'] != null)
+                        ListTile(
+                          dense: true,
+                          leading: ProviderLogo.fromName(
+                            task['task']?.toString(),
+                          ),
+                          title: Text('${task['role']} · ${task['task']}'),
+                          subtitle: Text(
+                            [
+                              task['employee'].toString(),
+                              if (_dateLabel(task['deadline']).isNotEmpty)
+                                'Due ${_dateLabel(task['deadline'])}',
+                            ].join(' · '),
+                          ),
+                        ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 24),
-              _submissionsSection(),
               const FadeSlideIn(
                 delay: Duration(milliseconds: 60),
                 child: SectionTitle(
@@ -362,109 +652,47 @@ class _ClientMonthlyReportsScreenState
                 ),
               ),
               const SizedBox(height: 16),
-              FutureBuilder<List<Map<String, dynamic>>>(
-                future: _reportsFuture,
+              FutureBuilder<_MonthlyData>(
+                future: _monthlyFuture,
                 builder: (context, snapshot) {
-                  final loading =
-                      snapshot.connectionState == ConnectionState.waiting;
-                  final reports =
-                      snapshot.data ?? const <Map<String, dynamic>>[];
-                  final reportsByMonth = <String, Map<String, dynamic>>{};
-                  for (final report in reports) {
-                    final monthKey =
-                        '${report['report_year']}-${(int.tryParse('${report['report_month'] ?? ''}') ?? 0).toString().padLeft(2, '0')}';
-                    final current = reportsByMonth[monthKey];
-                    final candidateDate = DateTime.tryParse(
-                          '${report['created_at'] ?? ''}'.replaceFirst(' ', 'T'),
-                        ) ??
-                        DateTime.fromMillisecondsSinceEpoch(0);
-                    final currentDate = DateTime.tryParse(
-                          '${current?['created_at'] ?? ''}'.replaceFirst(' ', 'T'),
-                        ) ??
-                        DateTime.fromMillisecondsSinceEpoch(0);
-                    if (current == null || candidateDate.isAfter(currentDate)) {
-                      reportsByMonth[monthKey] = report;
+                  if (snapshot.hasError) {
+                    return OutlinedButton.icon(
+                      onPressed: _refresh,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text(
+                        'Could not load monthly reports. Retry',
+                      ),
+                    );
+                  }
+                  final data = snapshot.data;
+                  if (data == null) return const _LoadingCard();
+                  final now = widget.initialMonth ?? DateTime.now();
+                  final months = <DateTime>{DateTime(now.year, now.month)};
+                  for (final assignment in _assignmentMonths) {
+                    months.add(DateTime(assignment.year, assignment.month));
+                  }
+                  for (final row in [...data.reports, ...data.submissions]) {
+                    final month = int.tryParse('${row['report_month']}');
+                    final year = int.tryParse('${row['report_year']}');
+                    if (month != null &&
+                        month >= 1 &&
+                        month <= 12 &&
+                        year != null) {
+                      months.add(DateTime(year, month));
                     }
                   }
-                  final monthlyReports = reportsByMonth.values.toList()
-                    ..sort((left, right) {
-                      final leftKey = '${left['report_year']}-${left['report_month']}';
-                      final rightKey = '${right['report_year']}-${right['report_month']}';
-                      return rightKey.compareTo(leftKey);
-                    });
-                  final reportMonths = monthlyReports
-                      .map(
-                        (report) =>
-                            '${report['report_year']}-${(int.tryParse('${report['report_month'] ?? ''}') ?? 0).toString().padLeft(2, '0')}',
-                      )
-                      .toSet();
-                  final assignmentMonths = _assignmentMonths
-                      .where(
-                        (month) => !reportMonths.contains(
-                          '${month.year}-${month.month.toString().padLeft(2, '0')}',
-                        ),
-                      )
-                      .toList();
-                  return LayoutBuilder(
-                    builder: (context, constraints) {
-                      final cols = constraints.maxWidth > 1100
-                          ? 4
-                          : constraints.maxWidth > 760
-                          ? 3
-                          : constraints.maxWidth > 500
-                          ? 2
-                          : 1;
-                      return GridView.count(
-                        crossAxisCount: cols,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        mainAxisSpacing: 16,
-                        crossAxisSpacing: 16,
-                        mainAxisExtent: 300,
-                        children: [
-                          FadeSlideIn(child: _NewReportCard(onTap: _newReport)),
-                          if (loading)
-                            const _LoadingCard()
-                          else
-                            for (var i = 0; i < monthlyReports.length; i++)
-                              FadeSlideIn(
-                                delay: Duration(milliseconds: 60 * (i + 1)),
-                                child: _MonthReportCard(
-                                  title: _monthLabel(
-                                    monthlyReports[i]['report_month'],
-                                    monthlyReports[i]['report_year'],
-                                  ),
-                                  format:
-                                      (monthlyReports[i]['file_format']?.toString() ??
-                                              'pdf')
-                                          .toUpperCase(),
-                                  created: _dateLabel(monthlyReports[i]['created_at']),
-                                  tasks: _tasksForReportMonth(monthlyReports[i]),
-                                  onTap: () => _newReport(
-                                    month: int.tryParse('${monthlyReports[i]['report_month']}'),
-                                    year: int.tryParse('${monthlyReports[i]['report_year']}'),
-                                    assignedTasks: _tasksForReportMonth(monthlyReports[i]),
-                                  ),
-                                ),
-                              ),
-                          if (!loading)
-                            for (final assignmentMonth in assignmentMonths)
-                              FadeSlideIn(
-                                child: _AssignedMonthCard(
-                                  month: assignmentMonth.month,
-                                  year: assignmentMonth.year,
-                                  tasks: assignmentMonth.tasks,
-                                  onTap: () => _newReport(
-                                    month: assignmentMonth.month,
-                                    year: assignmentMonth.year,
-                                    assignedTasks: assignmentMonth.tasks,
-                                  ),
-                                ),
-                              ),
-                        ],
-                      );
-                    },
-                  );
+                  final ordered = months.toList()
+                    ..sort((a, b) => b.compareTo(a));
+                  return _monthGrid([
+                    for (final month in ordered)
+                      _AssignedMonthCard(
+                        month: month.month,
+                        year: month.year,
+                        tasks: _tasksForMonth(month),
+                        status: _monthStatus(month, data),
+                        onTap: () => _openMonth(month),
+                      ),
+                  ]);
                 },
               ),
             ],
@@ -474,60 +702,12 @@ class _ClientMonthlyReportsScreenState
     );
   }
 
-  Widget _submissionsSection() {
-    return FutureBuilder<List<Map<String, dynamic>>>(
-      future: _submissionsFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const SizedBox.shrink();
-        }
-        final subs = snapshot.data ?? const <Map<String, dynamic>>[];
-        if (subs.isEmpty) return const SizedBox.shrink();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SectionTitle(
-              title: 'Submissions & approvals',
-              icon: Icons.fact_check_rounded,
-              subtitle: 'Reports you passed to admin, with status and time.',
-            ),
-            const SizedBox(height: 14),
-            for (var i = 0; i < subs.length; i++)
-              FadeSlideIn(
-                delay: Duration(milliseconds: 40 * i),
-                child: Builder(
-                  builder: (context) {
-                    final sub = subs[i];
-                    final id = (sub['id'] as num?)?.toInt();
-                    final status =
-                        (sub['status']?.toString() ?? 'pending').toLowerCase();
-                    final period = _monthLabel(
-                      sub['report_month'],
-                      sub['report_year'],
-                    );
-                    return _SubmissionTile(
-                      submission: sub,
-                      onPreview:
-                          id == null ? null : () => _previewSubmission(id, period),
-                      onDownload: (id == null || status != 'approved')
-                          ? null
-                          : () => _downloadSubmission(id, period),
-                    );
-                  },
-                ),
-              ),
-            const SizedBox(height: 26),
-          ],
-        );
-      },
-    );
-  }
-
   Widget _header(List<ReportProvider> providers) {
     final logo = _logo;
-    final handlerTasks = _assignmentMonths
-        .expand((assignment) => assignment.tasks)
-        .toList();
+    final handlerTasks = <dynamic>[
+      ..._assignedTasks,
+      ..._assignmentMonths.expand((assignment) => assignment.tasks),
+    ];
     return Container(
       decoration: BoxDecoration(
         gradient: const LinearGradient(
@@ -560,37 +740,59 @@ class _ClientMonthlyReportsScreenState
               children: [
                 Row(
                   children: [
-                    Container(
-                      width: 74,
-                      height: 74,
-                      decoration: BoxDecoration(
-                        gradient: logo == null ? _brandGrad : null,
-                        color: logo == null ? null : Colors.white,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: _lineBlue, width: 1.5),
-                        boxShadow: [
-                          BoxShadow(
-                            color: _blue.withValues(alpha: .18),
-                            blurRadius: 14,
-                            offset: const Offset(0, 5),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          width: 74,
+                          height: 74,
+                          decoration: BoxDecoration(
+                            gradient: logo == null ? _brandGrad : null,
+                            color: logo == null ? null : Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: _lineBlue, width: 1.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: _blue.withValues(alpha: .18),
+                                blurRadius: 14,
+                                offset: const Offset(0, 5),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: logo != null
-                          ? Image(image: logo, fit: BoxFit.cover)
-                          : Center(
-                              child: Text(
-                                _name.isNotEmpty
-                                    ? _name[0].toUpperCase()
-                                    : '?',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 30,
-                                  fontWeight: FontWeight.w900,
+                          clipBehavior: Clip.antiAlias,
+                          child: logo != null
+                              ? Image(image: logo, fit: BoxFit.cover)
+                              : Center(
+                                  child: Text(
+                                    _name.isNotEmpty
+                                        ? _name[0].toUpperCase()
+                                        : '?',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 30,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
                                 ),
+                        ),
+                        Positioned(
+                          right: -4,
+                          bottom: -4,
+                          child: Material(
+                            color: _blue,
+                            shape: const CircleBorder(),
+                            child: IconButton(
+                              tooltip: 'Edit client logo',
+                              onPressed: _changeLogo,
+                              icon: const Icon(
+                                Icons.edit_rounded,
+                                color: Colors.white,
+                                size: 17,
                               ),
                             ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(width: 18),
                     Expanded(
@@ -631,79 +833,79 @@ class _ClientMonthlyReportsScreenState
                     ),
                   ],
                 ),
-          if (providers.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            const Text(
-              'ASSIGNED PLATFORMS',
-              style: TextStyle(
-                color: _muted,
-                fontSize: 10,
-                fontWeight: FontWeight.w900,
-                letterSpacing: .9,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 9,
-              runSpacing: 9,
-              children: providers
-                  .map(
-                    (p) => Tooltip(
-                      message: p.label,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: p.color.withValues(alpha: .12),
-                          borderRadius: BorderRadius.circular(13),
-                          border: Border.all(
-                            color: p.color.withValues(alpha: .38),
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: p.color.withValues(alpha: .10),
-                              blurRadius: 9,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ProviderLogo(provider: p, size: 18),
-                            const SizedBox(width: 7),
-                            Text(
-                              p.label,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: p.color,
+                if (providers.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const Text(
+                    'ASSIGNED PLATFORMS',
+                    style: TextStyle(
+                      color: _muted,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: .9,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 9,
+                    runSpacing: 9,
+                    children: providers
+                        .map(
+                          (p) => Tooltip(
+                            message: p.label,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: p.color.withValues(alpha: .12),
+                                borderRadius: BorderRadius.circular(13),
+                                border: Border.all(
+                                  color: p.color.withValues(alpha: .38),
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: p.color.withValues(alpha: .10),
+                                    blurRadius: 9,
+                                    offset: const Offset(0, 3),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ProviderLogo(provider: p, size: 18),
+                                  const SizedBox(width: 7),
+                                  Text(
+                                    p.label,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: p.color,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
-                        ),
-                      ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
+                if (handlerTasks.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'PAGE & ADS HANDLERS',
+                    style: TextStyle(
+                      color: _muted,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: .9,
                     ),
-                  )
-                  .toList(),
-            ),
-          ],
-          if (handlerTasks.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            const Text(
-              'PAGE & ADS HANDLERS',
-              style: TextStyle(
-                color: _muted,
-                fontSize: 10,
-                fontWeight: FontWeight.w900,
-                letterSpacing: .9,
-              ),
-            ),
-            const SizedBox(height: 8),
-            _HandlerAssignmentSummary(tasks: handlerTasks, maxRows: 4),
-          ],
+                  ),
+                  const SizedBox(height: 8),
+                  _HandlerAssignmentSummary(tasks: handlerTasks, maxRows: 4),
+                ],
               ],
             ),
           ),
@@ -825,24 +1027,29 @@ class _HandlerAssignmentSummary extends StatelessWidget {
   }
 }
 
-// One passed-to-admin submission: status, who passed it and when, and the
-// admin's decision (approved / rejected with note) or that it is still pending.
-class _SubmissionTile extends StatelessWidget {
-  const _SubmissionTile({
+// One passed-to-admin submission presented inside the client's month grid.
+class _SubmissionCard extends StatelessWidget {
+  const _SubmissionCard({
     required this.submission,
+    required this.tasks,
     this.onPreview,
     this.onDownload,
+    this.onEdit,
   });
   final Map<String, dynamic> submission;
+  final List<dynamic> tasks;
   final VoidCallback? onPreview;
   final VoidCallback? onDownload;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
-    final status =
-        (submission['status']?.toString() ?? 'pending').toLowerCase();
-    final period =
-        _monthLabel(submission['report_month'], submission['report_year']);
+    final status = (submission['status']?.toString() ?? 'pending')
+        .toLowerCase();
+    final period = _monthLabel(
+      submission['report_month'],
+      submission['report_year'],
+    );
     final submittedAt = _dateTimeLabel(submission['created_at']);
     final by = submission['submitted_by_name']?.toString() ?? 'You';
     final reviewer = submission['reviewed_by_name']?.toString() ?? '';
@@ -859,17 +1066,18 @@ class _SubmissionTile extends StatelessWidget {
       _ => Icons.hourglass_top_rounded,
     };
     final statusLine = switch (status) {
-      'approved' => reviewer.isEmpty
-          ? 'Approved'
-          : 'Approved by $reviewer${reviewedAt.isEmpty ? '' : ' · $reviewedAt'}',
+      'approved' =>
+        reviewer.isEmpty
+            ? 'Approved'
+            : 'Approved by $reviewer${reviewedAt.isEmpty ? '' : ' · $reviewedAt'}',
       'rejected' =>
         'Rejected${reviewer.isEmpty ? '' : ' by $reviewer'}${note.isEmpty ? '' : ' — $note'}',
       _ => 'Pending admin review',
     };
 
+    final providers = providersFromTaskNames(tasks);
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
@@ -882,273 +1090,113 @@ class _SubmissionTile extends StatelessWidget {
           ),
         ],
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: .12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(icon, color: color, size: 22),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  period.isEmpty ? 'Report' : '$period report',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w800,
-                    color: _navy,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  'Passed by $by'
-                  '${submittedAt.isEmpty ? '' : ' · $submittedAt'}',
-                  style: const TextStyle(color: _muted, fontSize: 12),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  statusLine,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                if (onPreview != null || onDownload != null) ...[
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      if (onPreview != null)
-                        OutlinedButton.icon(
-                          onPressed: onPreview,
-                          icon: const Icon(Icons.visibility_outlined, size: 16),
-                          label: const Text('Preview'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: _accent,
-                            side: const BorderSide(color: Color(0xFFBFD6F7)),
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                          ),
-                        ),
-                      if (onDownload != null)
-                        FilledButton.icon(
-                          onPressed: onDownload,
-                          icon: const Icon(Icons.download_rounded, size: 16),
-                          label: const Text('Download'),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF16A34A),
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 7,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          StatusBadge(status),
-        ],
-      ),
-    );
-  }
-}
-
-class _MonthReportCard extends StatelessWidget {
-  const _MonthReportCard({
-    required this.title,
-    required this.format,
-    required this.created,
-    required this.tasks,
-    required this.onTap,
-  });
-  final String title;
-  final String format;
-  final String created;
-  final List<dynamic> tasks;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final providers = providersFromTaskNames(
-      tasks.map(
-        (task) => task is Map
-            ? task['task']?.toString() ?? task['name']?.toString() ?? ''
-            : task,
-      ),
-    );
-    final color = format == 'PDF'
-        ? const Color(0xFFE11D48)
-        : format == 'DOCX'
-        ? const Color(0xFF2563EB)
-        : const Color(0xFFEA580C);
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: _lineBlue),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x0d082d61),
-                blurRadius: 20,
-                offset: Offset(0, 8),
-              ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Row(
             children: [
               Container(
-                height: 5,
-                decoration: const BoxDecoration(gradient: _accentBar),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 44,
-                            height: 44,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: color.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(13),
-                              border: Border.all(
-                                color: color.withValues(alpha: .25),
-                              ),
-                            ),
-                            child: Text(
-                              format,
-                              style: TextStyle(
-                                color: color,
-                                fontWeight: FontWeight.w900,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ),
-                          const Spacer(),
-                          Container(
-                            width: 34,
-                            height: 34,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: _paleBlue,
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                            child: Icon(
-                              format == 'PDF'
-                                  ? Icons.visibility_outlined
-                                  : Icons.download_rounded,
-                              color: _blue,
-                              size: 18,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      Text(
-                        title.isEmpty ? 'Report' : title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w900,
-                          color: _navy,
-                          letterSpacing: -.3,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        created.isEmpty ? format : '$format  •  $created',
-                        style: const TextStyle(color: _muted, fontSize: 12.5),
-                      ),
-                      if (tasks.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        _HandlerAssignmentSummary(tasks: tasks),
-                      ],
-                      if (providers.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: providers
-                              .map(
-                                (provider) => Tooltip(
-                                  message: provider.label,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(5),
-                                    decoration: BoxDecoration(
-                                      color: _paleBlue,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: _lineBlue),
-                                    ),
-                                    child: ProviderLogo(
-                                      provider: provider,
-                                      size: 18,
-                                    ),
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                        ),
-                      ],
-                      const Spacer(),
-                      Row(
-                        children: const [
-                          Text(
-                            'Open report for this month',
-                            style: TextStyle(
-                              color: _blue,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          Spacer(),
-                          Icon(
-                            Icons.arrow_outward_rounded,
-                            color: _blue,
-                            size: 16,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                width: 42,
+                height: 42,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: .12),
+                  borderRadius: BorderRadius.circular(12),
                 ),
+                child: Icon(icon, color: color, size: 22),
               ),
+              const Spacer(),
+              StatusBadge(status),
             ],
           ),
-        ),
+          const SizedBox(height: 12),
+          Text(
+            period.isEmpty ? 'Report' : '$period report',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w800,
+              color: _navy,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            'Passed by $by'
+            '${submittedAt.isEmpty ? '' : ' · $submittedAt'}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: _muted, fontSize: 12),
+          ),
+          const SizedBox(height: 4),
+          Tooltip(
+            message: statusLine,
+            child: Text(
+              statusLine,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: color,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          if (providers.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              children: providers
+                  .map((provider) => ProviderLogo(provider: provider, size: 19))
+                  .toList(),
+            ),
+          ],
+          const Spacer(),
+          if (onPreview != null || onDownload != null || onEdit != null) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (onPreview != null)
+                  OutlinedButton.icon(
+                    onPressed: onPreview,
+                    icon: const Icon(Icons.visibility_outlined, size: 16),
+                    label: const Text('Preview'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _accent,
+                      side: const BorderSide(color: Color(0xFFBFD6F7)),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                    ),
+                  ),
+                if (onDownload != null)
+                  FilledButton.icon(
+                    onPressed: onDownload,
+                    icon: const Icon(Icons.download_rounded, size: 16),
+                    label: const Text('Download'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF16A34A),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                    ),
+                  ),
+                if (onEdit != null)
+                  OutlinedButton.icon(
+                    onPressed: onEdit,
+                    icon: const Icon(Icons.edit_outlined, size: 16),
+                    label: const Text('Edit'),
+                  ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -1159,145 +1207,160 @@ class _AssignedMonthCard extends StatelessWidget {
     required this.month,
     required this.year,
     required this.tasks,
+    required this.status,
     required this.onTap,
   });
 
   final int month;
   final int year;
   final List<dynamic> tasks;
+  final String status;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final providers = providersFromTaskNames(
-      tasks.map(
-        (task) => task is Map
-            ? task['task']?.toString() ?? task['name']?.toString() ?? ''
-            : task,
+    final providers = providersFromTaskNames(tasks);
+    final (statusColor, statusIcon) = switch (status) {
+      'Approved' => (const Color(0xFF16A34A), Icons.check_circle_rounded),
+      'Rejected' => (const Color(0xFFE11D48), Icons.cancel_rounded),
+      'Overdue' => (const Color(0xFFDC2626), Icons.warning_rounded),
+      'Due today' => (const Color(0xFFEA580C), Icons.schedule_rounded),
+      'Due soon' => (const Color(0xFFD97706), Icons.access_time_filled_rounded),
+      'Submitted' => (const Color(0xFF7C3AED), Icons.send_rounded),
+      _ => (const Color(0xFF2563EB), Icons.cloud_upload_rounded),
+    };
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2ECF9)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0C0B2850),
+            blurRadius: 16,
+            offset: Offset(0, 6),
+          ),
+        ],
       ),
-    );
-    return Material(
-      color: _paleBlue,
-      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
-        child: Container(
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xffeef5ff), Color(0xffe3effd)],
-            ),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: _blue.withValues(alpha: .28)),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                height: 5,
-                decoration: const BoxDecoration(gradient: _accentBar),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 44,
-                            height: 44,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              gradient: _brandGrad,
-                              borderRadius: BorderRadius.circular(13),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: _blue.withValues(alpha: .22),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
+        child: Stack(
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  height: 4,
+                  decoration: BoxDecoration(gradient: _accentBar),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFFEEF4FF), Color(0xFFE0ECFF)],
                             ),
-                            child: const Icon(
-                              Icons.calendar_month_rounded,
-                              color: Colors.white,
-                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFD6E4FA)),
                           ),
-                          const Spacer(),
-                          const Icon(
-                            Icons.arrow_forward_rounded,
+                          child: const Icon(
+                            Icons.calendar_month_rounded,
                             color: _blue,
+                            size: 20,
                           ),
-                        ],
-                      ),
-                      const Spacer(),
-                      Text(
-                        _monthLabel(month, year),
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w900,
-                          color: _navy,
-                          letterSpacing: -.3,
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      _HandlerAssignmentSummary(tasks: tasks),
-                      if (providers.isNotEmpty) ...[
+                        const Spacer(),
+                        Text(
+                          _monthLabel(month, year),
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w900,
+                            color: _navy,
+                            letterSpacing: -.3,
+                          ),
+                        ),
                         const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 7,
-                          runSpacing: 6,
-                          children: providers
-                              .map(
-                                (provider) => Tooltip(
-                                  message: provider.label,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(5),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: _lineBlue),
-                                    ),
-                                    child: ProviderLogo(
-                                      provider: provider,
-                                      size: 18,
-                                    ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: statusColor.withValues(alpha: .10),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: statusColor.withValues(alpha: .30),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(statusIcon, size: 13, color: statusColor),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  status,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 11.5,
+                                    color: statusColor,
                                   ),
                                 ),
-                              )
-                              .toList(),
+                              ),
+                            ],
+                          ),
                         ),
-                      ],
-                      const Spacer(),
-                      Row(
-                        children: const [
-                          Text(
-                            'Create report for this month',
-                            style: TextStyle(
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            for (final provider in providers)
+                              Tooltip(
+                                message: provider.label,
+                                child: ProviderLogo(provider: provider, size: 20),
+                              ),
+                          ],
+                        ),
+                        const Spacer(),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Container(
+                            width: 32,
+                            height: 32,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF0F5FF),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: const Color(0xFFDAE5F7),
+                              ),
+                            ),
+                            child: const Icon(
+                              Icons.arrow_forward_rounded,
                               color: _blue,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
+                              size: 18,
                             ),
                           ),
-                          Spacer(),
-                          Icon(
-                            Icons.add_circle_outline_rounded,
-                            color: _blue,
-                            size: 16,
-                          ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -1367,7 +1430,7 @@ class _NewReportCard extends StatelessWidget {
                     ),
                     const Spacer(),
                     const Text(
-                      'Create new report',
+                      'New Report',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w900,

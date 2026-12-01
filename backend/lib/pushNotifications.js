@@ -46,20 +46,22 @@ function fcm() {
   if (initTried) return messaging;
   initTried = true;
   try {
-    const admin = require('firebase-admin');
+    const { applicationDefault, cert, getApps, initializeApp } = require('firebase-admin/app');
+    const { getMessaging } = require('firebase-admin/messaging');
     const file = process.env.FIREBASE_SERVICE_ACCOUNT;
     let credential;
     if (file) {
       // eslint-disable-next-line import/no-dynamic-require, global-require
-      credential = admin.credential.cert(require(path.resolve(process.cwd(), file)));
+      credential = cert(require(path.resolve(process.cwd(), file)));
     } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-      credential = admin.credential.applicationDefault();
+      credential = applicationDefault();
     } else {
       console.warn('Push: FIREBASE_SERVICE_ACCOUNT is not set — mobile push notifications are off.');
       return null;
     }
-    if (!admin.apps.length) admin.initializeApp({ credential });
-    messaging = admin.messaging();
+    const app = getApps().find((candidate) => candidate.name === '[DEFAULT]')
+      || initializeApp({ credential });
+    messaging = getMessaging(app);
     console.log('Push: Firebase Cloud Messaging ready');
   } catch (err) {
     console.warn('Push: Firebase could not start —', err.message);

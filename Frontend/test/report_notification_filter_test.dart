@@ -27,4 +27,13 @@ void main() {
       isFalse,
     );
   });
+
+  test('includes scheduled platform deadline reminders', () {
+    expect(
+      isReportWorkflowNotification(
+        "Report reminder: complete Acme's 2026-12 report by 2026-12-15 for GOOGLE ADS.",
+      ),
+      isTrue,
+    );
+  });
 }

@@ -58,6 +58,7 @@ class WorkspaceTaskReviewSection extends StatefulWidget {
   /// Main admin: sees the whole team's work for this client and can
   /// Approve / set Pending / Rework / Reject every row.
   final bool adminMode;
+  final bool premiumWorkspace;
 
   const WorkspaceTaskReviewSection({
     super.key,
@@ -66,6 +67,7 @@ class WorkspaceTaskReviewSection extends StatefulWidget {
     required this.employeeName,
     required this.authToken,
     this.adminMode = false,
+    this.premiumWorkspace = false,
   });
 
   @override
@@ -339,11 +341,17 @@ class _WorkspaceTaskReviewSectionState extends State<WorkspaceTaskReviewSection>
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+        padding: widget.premiumWorkspace
+            ? const EdgeInsets.fromLTRB(16, 0, 16, 20)
+            : const EdgeInsets.fromLTRB(24, 4, 24, 24),
         children: [
-          const Text(
-            'Task review',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _kInk),
+          Text(
+            widget.premiumWorkspace ? 'Task Review' : 'Task review',
+            style: TextStyle(
+              fontSize: widget.premiumWorkspace ? 20 : 18,
+              fontWeight: FontWeight.w800,
+              color: widget.premiumWorkspace ? const Color(0xFF102654) : _kInk,
+            ),
           ),
           const SizedBox(height: 4),
           const Text(
@@ -354,6 +362,16 @@ class _WorkspaceTaskReviewSectionState extends State<WorkspaceTaskReviewSection>
           if (_isReviewer) ...[
             const SizedBox(height: 12),
             SegmentedButton<bool>(
+              style: widget.premiumWorkspace
+                  ? SegmentedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF102654),
+                      selectedBackgroundColor: const Color(0xFF095AEC),
+                      selectedForegroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFFB9D3FC)),
+                      visualDensity: VisualDensity.compact,
+                    )
+                  : null,
               segments: [
                 ButtonSegment(
                   value: false,
@@ -386,6 +404,15 @@ class _WorkspaceTaskReviewSectionState extends State<WorkspaceTaskReviewSection>
                   selected: _filter == f,
                   onSelected: (_) => setState(() => _filter = f),
                   selectedColor: const Color(0xFFDBEAFE),
+                  backgroundColor: widget.premiumWorkspace
+                      ? Colors.white
+                      : null,
+                  side: widget.premiumWorkspace
+                      ? const BorderSide(color: Color(0xFFB9D3FC))
+                      : null,
+                  visualDensity: widget.premiumWorkspace
+                      ? VisualDensity.compact
+                      : null,
                   labelStyle: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -469,7 +496,9 @@ class _WorkspaceTaskReviewSectionState extends State<WorkspaceTaskReviewSection>
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _kBorder),
+        border: Border.all(
+          color: widget.premiumWorkspace ? const Color(0xFFBDD6FC) : _kBorder,
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

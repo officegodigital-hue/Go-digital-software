@@ -244,36 +244,15 @@ class _EmployeeWorkspacePageState extends State<EmployeeWorkspacePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (_selectedClient == null &&
-                MediaQuery.sizeOf(context).width >= 600)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-                child: _WorkspaceHeader(
-                  employeeName: employeeName,
-                  role: widget.role.title,
-                  // Page / Ads Handlers can add their own additional task.
-                  onAddTask: _canAddTask(rawRole)
-                      ? () => _openAddTask(employeeName, auth.token ?? '')
-                      : null,
-                ),
-              ),
             Expanded(
               child: _selectedClient == null
                   ? _ClientWorkspace(
                       key: ValueKey('client-cards-$_focusStamp'),
                       employeeName: employeeName,
                       role: widget.role,
-                      mobileHeader: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                        child: _WorkspaceHeader(
-                          employeeName: employeeName,
-                          role: widget.role.title,
-                          onAddTask: _canAddTask(rawRole)
-                              ? () =>
-                                    _openAddTask(employeeName, auth.token ?? '')
-                              : null,
-                        ),
-                      ),
+                      onAddTask: _canAddTask(rawRole)
+                          ? () => _openAddTask(employeeName, auth.token ?? '')
+                          : null,
                       // Page/Ads handlers must load their assigned clients just
                       // like the reference Client sidebar, even if the standalone
                       // Assigned Task page is not enabled for their account.
@@ -331,16 +310,6 @@ class _EmployeeWorkspacePageState extends State<EmployeeWorkspacePage> {
   ) {
     final client = _selectedClient!;
     final sections = _clientSections(client);
-    if (sections.isEmpty) {
-      return Center(
-        child: _ClientContextHeader(
-          client: client,
-          role: widget.role.title,
-          employeeName: employeeName,
-          onBack: () => setState(() => _selectedClient = null),
-        ),
-      );
-    }
 
     return DefaultTabController(
       key: ValueKey(
@@ -348,60 +317,103 @@ class _EmployeeWorkspacePageState extends State<EmployeeWorkspacePage> {
       ),
       length: sections.length,
       initialIndex: _initialClientSectionIndex(sections),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 4, 24, 10),
-            child: _ClientContextHeader(
-              client: client,
-              role: widget.role.title,
-              employeeName: employeeName,
-              onBack: () => setState(() => _selectedClient = null),
-            ),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFFE5F1FF), Color(0xFFF3F8FF)],
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
-              child: _CountedTabBar(
-                key: ValueKey(
-                  'tabs-${client.name}-${client.submissionDate}-${client.additionalDates.join()}',
-                ),
-                sections: sections,
-                clientName: client.name,
-                submissionDate: client.submissionDate,
-                extraDates: client.additionalDates,
-                additionalOpen: client.additionalOpen,
-                additionalOpenSameDate: client.additionalSameDateOpen,
-                employeeName: employeeName,
-                authToken: authToken,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+              child: _EmployeeClientHeader(
+                client: client,
+                role: widget.role.title,
+                onAllClients: () => setState(() {
+                  _selectedClient = null;
+                  _openGroup = null;
+                  _focusSection = null;
+                }),
+                onBack: () => setState(() {
+                  _selectedClient = null;
+                  _openGroup = _clientKey(client.name);
+                  _focusSection = null;
+                }),
               ),
             ),
-          ),
-          const SizedBox(height: 10),
-          Expanded(
-            child: TabBarView(
-              children: [
-                for (final section in sections)
-                  _WorkspaceTabKeepAlive(
-                    child: _buildClientSection(
-                      section,
-                      client,
-                      employeeName,
-                      employeeId,
-                      authToken,
-                      rawRole,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFCCDEF7)),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x142563EB),
+                      blurRadius: 13,
+                      offset: Offset(0, 4),
                     ),
+                  ],
+                ),
+                child: _CountedTabBar(
+                  key: ValueKey(
+                    'tabs-${client.name}-${client.submissionDate}-${client.additionalDates.join()}',
                   ),
-              ],
+                  sections: sections,
+                  clientName: client.name,
+                  submissionDate: client.submissionDate,
+                  extraDates: client.additionalDates,
+                  additionalOpen: client.additionalOpen,
+                  additionalOpenSameDate: client.additionalSameDateOpen,
+                  employeeName: employeeName,
+                  authToken: authToken,
+                ),
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  for (final section in sections)
+                    _WorkspaceTabKeepAlive(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (section.title != 'Task Review')
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                              child: Text(
+                                section.title,
+                                style: const TextStyle(
+                                  color: Color(0xFF102654),
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 20,
+                                ),
+                              ),
+                            ),
+                          Expanded(
+                            child: _buildClientSection(
+                              section,
+                              client,
+                              employeeName,
+                              employeeId,
+                              authToken,
+                              rawRole,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -432,11 +444,7 @@ class _EmployeeWorkspacePageState extends State<EmployeeWorkspacePage> {
       case 'Additional Tasks':
         // No additional task attached to this card → plain list.
         if (client.additionalDates.isEmpty) {
-          return _ClientTasksSection(
-            client: client,
-            includeAdditional: true,
-            title: 'Additional tasks',
-          );
+          return _ClientTasksSection(client: client, includeAdditional: true);
         }
         // Each additional task keeps its own submit date: its work is loaded
         // (and later reviewed) by that date, never with the whole card.
@@ -483,6 +491,7 @@ class _EmployeeWorkspacePageState extends State<EmployeeWorkspacePage> {
             submissionDate: client.submissionDate,
             employeeName: employeeName,
             authToken: authToken,
+            premiumWorkspace: true,
           );
         }
         // Main work and each additional task are reviewed separately.
@@ -503,6 +512,7 @@ class _EmployeeWorkspacePageState extends State<EmployeeWorkspacePage> {
             submissionDate: date,
             employeeName: employeeName,
             authToken: authToken,
+            premiumWorkspace: true,
           ),
         );
       case 'Team Chat':
@@ -510,6 +520,7 @@ class _EmployeeWorkspacePageState extends State<EmployeeWorkspacePage> {
           key: ValueKey('chat-${client.name}'),
           employeeName: employeeName,
           clientName: client.name,
+          premiumWorkspace: true,
         );
       case 'Live Tracking':
         return _ClientLiveTrackingSection(
@@ -573,116 +584,122 @@ class _DateSwitcherState extends State<_DateSwitcher> {
 }
 
 class _WorkspaceHeader extends StatelessWidget {
-  final String employeeName;
-  final String role;
+  final int clientCount;
   final VoidCallback? onAddTask;
 
-  const _WorkspaceHeader({
-    required this.employeeName,
-    required this.role,
-    this.onAddTask,
-  });
+  const _WorkspaceHeader({required this.clientCount, this.onAddTask});
 
-  Widget _addButton(bool compact) {
-    return FilledButton.icon(
-      onPressed: onAddTask,
-      style: FilledButton.styleFrom(
-        backgroundColor: const Color(0xFF1456C0),
-        foregroundColor: Colors.white,
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? 12 : 16,
-          vertical: 10,
-        ),
-        minimumSize: const Size(0, 40),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        elevation: 0,
-      ),
-      icon: const Icon(Icons.add_task_rounded, size: 18),
-      label: Text(
-        compact ? 'Add Task' : 'Add Additional Task',
-        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
-      ),
-    );
-  }
-
-  // GODIGITAL_PORTRAIT_CARDS_V1
-  // Hero removed: only the actions remain, as the top half of one white
-  // toolbar panel whose bottom half is the filter bar.
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact = constraints.maxWidth < 620;
-        return Container(
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+    final addAction = onAddTask == null
+        ? null
+        : FilledButton.icon(
+            onPressed: onAddTask,
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: const Color(0xFF102D69),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(11),
+              ),
+            ),
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: const Text('Add Additional Task'),
+          );
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: const Color(0xFF419AFF)),
+        gradient: const LinearGradient(
+          colors: [Color(0xFF061640), Color(0xFF07339E), Color(0xFF005AE8)],
+          stops: [0, .56, 1],
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x502563EB),
+            blurRadius: 16,
+            offset: Offset(0, 5),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  compact ? 12 : 16,
-                  compact ? 10 : 12,
-                  compact ? 12 : 16,
-                  compact ? 10 : 12,
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          Positioned(
+            right: -66,
+            top: 20,
+            child: IgnorePointer(
+              child: Container(
+                width: 450,
+                height: 170,
+                transform: Matrix4.rotationZ(-.24),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(120),
+                  gradient: const LinearGradient(
+                    colors: [Color(0x001E90FF), Color(0x665CCAFF)],
+                  ),
                 ),
-                child: Row(
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final title = Row(
                   children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEAF2FF),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(
-                        Icons.grid_view_rounded,
-                        size: 19,
-                        color: Color(0xFF1456C0),
-                      ),
+                    const Icon(
+                      Icons.groups_2_outlined,
+                      size: 33,
+                      color: Colors.white,
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const Text(
-                            'My clients',
+                            'My Clients',
                             style: TextStyle(
-                              color: Color(0xFF14213D),
-                              fontSize: 15.5,
+                              color: Colors.white,
+                              fontSize: 22,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
                           Text(
-                            role,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            '$clientCount assigned ${clientCount == 1 ? 'client' : 'clients'}',
                             style: const TextStyle(
-                              color: Color(0xFF64748B),
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
+                              color: Color(0xFFE0EDFF),
+                              fontSize: 12,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    if (onAddTask != null) ...[
-                      const SizedBox(width: 10),
-                      _addButton(compact),
-                    ],
                   ],
-                ),
-              ),
-              Container(height: 1, color: const Color(0xFFEEF2F7)),
-            ],
+                );
+
+                if (addAction == null) return title;
+                if (constraints.maxWidth < 480 ||
+                    MediaQuery.textScalerOf(context).scale(14) > 20) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [title, const SizedBox(height: 8), addAction],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: title),
+                    const SizedBox(width: 12),
+                    addAction,
+                  ],
+                );
+              },
+            ),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 }
@@ -763,13 +780,14 @@ class _CountedTabBarState extends State<_CountedTabBar> {
 
   Future<Map?> _counts(String raw) async {
     final date = raw.length >= 10 ? raw.substring(0, 10) : raw;
-    final uri = Uri.parse('${ApiConfig.baseUrl}/workspace-tasks/counts').replace(
-      queryParameters: {
-        'employee': widget.employeeName,
-        'client': widget.clientName,
-        'date': date,
-      },
-    );
+    final uri = Uri.parse('${ApiConfig.baseUrl}/workspace-tasks/counts')
+        .replace(
+          queryParameters: {
+            'employee': widget.employeeName,
+            'client': widget.clientName,
+            'date': date,
+          },
+        );
     final res = await http.get(
       uri,
       headers: {
@@ -827,7 +845,32 @@ class _CountedTabBarState extends State<_CountedTabBar> {
         child: icon,
       );
     }
-    final tab = Tab(icon: icon, text: section.title);
+    final tab = Tab(
+      height: 40,
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFCDDEF8)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            icon,
+            const SizedBox(width: 7),
+            Flexible(
+              child: Text(
+                section.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     final tip = section.title == 'My Tasks' && _myTooltip.isNotEmpty
         ? 'Pending in My Tasks\n$_myTooltip'
         : section.title == 'Task Review' && _toReview > 0
@@ -838,13 +881,59 @@ class _CountedTabBarState extends State<_CountedTabBar> {
 
   @override
   Widget build(BuildContext context) {
-    return TabBar(
-      isScrollable: true,
-      tabAlignment: TabAlignment.start,
-      labelColor: const Color(0xFF1456C0),
-      unselectedLabelColor: const Color(0xFF64748B),
-      indicatorColor: const Color(0xFF1456C0),
-      tabs: [for (final section in widget.sections) _tab(section)],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const labelStyle = TextStyle(fontSize: 12, fontWeight: FontWeight.w800);
+        final availablePerTab =
+            (constraints.maxWidth - 12) / widget.sections.length;
+        final textStyle =
+            Theme.of(context).textTheme.titleSmall?.merge(labelStyle) ??
+            labelStyle;
+        final scrollable = widget.sections.any((section) {
+          final painter = TextPainter(
+            text: TextSpan(text: section.title, style: textStyle),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            maxLines: 1,
+          )..layout();
+          final fits = painter.width + 50 <= availablePerTab;
+          painter.dispose();
+          return !fits;
+        });
+        return TabBar(
+          isScrollable: scrollable,
+          tabAlignment: scrollable ? TabAlignment.start : TabAlignment.fill,
+          padding: const EdgeInsets.all(6),
+          labelPadding: const EdgeInsets.symmetric(horizontal: 3),
+          dividerHeight: 0,
+          labelColor: Colors.white,
+          unselectedLabelColor: const Color(0xFF102654),
+          labelStyle: labelStyle,
+          unselectedLabelStyle: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+          indicatorSize: TabBarIndicatorSize.tab,
+          indicatorPadding: const EdgeInsets.symmetric(
+            horizontal: 3,
+            vertical: 2,
+          ),
+          indicator: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            gradient: const LinearGradient(
+              colors: [Color(0xFF093DB8), Color(0xFF0064E2)],
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x332563EB),
+                blurRadius: 8,
+                offset: Offset(0, 2),
+              ),
+            ],
+          ),
+          tabs: [for (final section in widget.sections) _tab(section)],
+        );
+      },
     );
   }
 }
@@ -874,6 +963,175 @@ class _WorkspaceTabKeepAliveState extends State<_WorkspaceTabKeepAlive>
   Widget build(BuildContext context) {
     super.build(context);
     return widget.child;
+  }
+}
+
+class _EmployeeClientHeader extends StatefulWidget {
+  final _WorkspaceClient client;
+  final String role;
+  final VoidCallback onAllClients;
+  final VoidCallback onBack;
+
+  const _EmployeeClientHeader({
+    required this.client,
+    required this.role,
+    required this.onAllClients,
+    required this.onBack,
+  });
+
+  @override
+  State<_EmployeeClientHeader> createState() => _EmployeeClientHeaderState();
+}
+
+class _EmployeeClientHeaderState extends State<_EmployeeClientHeader> {
+  bool _showDetails = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final client = widget.client;
+    final compactButton = OutlinedButton.styleFrom(
+      foregroundColor: const Color(0xFF1648A7),
+      backgroundColor: const Color(0xFFF9FCFF),
+      side: const BorderSide(color: Color(0xFFACC9F3)),
+      minimumSize: const Size(0, 34),
+      visualDensity: VisualDensity.compact,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: widget.onAllClients,
+              style: compactButton,
+              icon: const Icon(Icons.grid_view_rounded, size: 16),
+              label: const Text('All Clients'),
+            ),
+            OutlinedButton.icon(
+              onPressed: widget.onBack,
+              style: compactButton,
+              icon: const Icon(Icons.arrow_back_rounded, size: 16),
+              label: const Text('Back'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 7),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF061640), Color(0xFF07339E), Color(0xFF005AE8)],
+              stops: [0, .56, 1],
+            ),
+            border: Border.all(color: const Color(0xFF60A5FA)),
+            borderRadius: BorderRadius.circular(13),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x362563EB),
+                blurRadius: 13,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final name = Text(
+                client.name,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              );
+              final date = Text(
+                'Submit ${_formatDate(client.submissionDate)}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              );
+              final progress = Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      '${client.progress}% approved',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: constraints.maxWidth < 340 ? 52 : 88,
+                    child: LinearProgressIndicator(
+                      value: (client.progress / 100).clamp(0.0, 1.0).toDouble(),
+                      minHeight: 5,
+                      color: const Color(0xFFBFE9FF),
+                      backgroundColor: const Color(0x557AC5FF),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ],
+              );
+              final details = TextButton.icon(
+                onPressed: () => setState(() => _showDetails = !_showDetails),
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  backgroundColor: const Color(0x22FFFFFF),
+                  visualDensity: VisualDensity.compact,
+                ),
+                icon: Icon(
+                  _showDetails ? Icons.expand_less : Icons.expand_more,
+                  size: 16,
+                ),
+                label: Text(_showDetails ? 'Hide details' : 'Show details'),
+              );
+              return Wrap(
+                spacing: 15,
+                runSpacing: 5,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [name, date, progress, details],
+              );
+            },
+          ),
+        ),
+        if (_showDetails)
+          Container(
+            margin: const EdgeInsets.only(top: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFCCDEF7)),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Text('${widget.role} workspace'),
+                  for (final stat in _ContentTypeStat.fromTasks(client.tasks))
+                    Padding(
+                      padding: const EdgeInsets.only(left: 7),
+                      child: Chip(
+                        avatar: Icon(stat.icon, size: 14, color: stat.color),
+                        label: Text('${stat.label} ${stat.done}/${stat.total}'),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }
 
@@ -1049,8 +1307,13 @@ class _ClientContextHeaderState extends State<_ClientContextHeader> {
 class _ClientStatTiles extends StatelessWidget {
   final _WorkspaceClient client;
   final bool compact;
+  final double tileHeight;
 
-  const _ClientStatTiles({required this.client, this.compact = false});
+  const _ClientStatTiles({
+    required this.client,
+    this.compact = false,
+    this.tileHeight = 104,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1062,9 +1325,8 @@ class _ClientStatTiles extends StatelessWidget {
         // Every task box has the same fixed portrait size.
         const spacing = 8.0;
         const tileWidth = 82.0;
-        const tileHeight = 104.0;
-        var columns =
-            ((constraints.maxWidth + spacing) / (tileWidth + spacing)).floor();
+        var columns = ((constraints.maxWidth + spacing) / (tileWidth + spacing))
+            .floor();
         if (columns < 1) columns = 1;
         if (columns > 8) columns = 8;
 
@@ -1150,7 +1412,8 @@ class _ContentTypeStat {
       final rows = t.total < 1 ? 1 : t.total;
       total[key] = (total[key] ?? 0) + rows;
       done[key] =
-          (done[key] ?? 0) + (t.completedCount > rows ? rows : t.completedCount);
+          (done[key] ?? 0) +
+          (t.completedCount > rows ? rows : t.completedCount);
     }
     return [
       for (final key in order)
@@ -1179,7 +1442,8 @@ String _contentTypeLabel(_WorkspaceTask t) {
   if (name.isEmpty) return '';
   // Tidy casing: "creative poster" / "CREATIVE POSTER" → "Creative Poster".
   final lettersOnly = name.replaceAll(RegExp(r'[^A-Za-z]'), '');
-  final allUpper = lettersOnly.isNotEmpty &&
+  final allUpper =
+      lettersOnly.isNotEmpty &&
       lettersOnly == lettersOnly.toUpperCase() &&
       lettersOnly.length > 4;
   final allLower = name == name.toLowerCase();
@@ -1187,9 +1451,8 @@ String _contentTypeLabel(_WorkspaceTask t) {
     name = name
         .split(RegExp(r'\s+'))
         .map(
-          (w) => w.isEmpty
-              ? w
-              : w[0].toUpperCase() + w.substring(1).toLowerCase(),
+          (w) =>
+              w.isEmpty ? w : w[0].toUpperCase() + w.substring(1).toLowerCase(),
         )
         .join(' ');
   }
@@ -1480,11 +1743,8 @@ class _ClientTasksSection extends StatelessWidget {
   final _WorkspaceClient? client;
   final bool includeAdditional;
   final bool reviewOnly;
-  final String title;
-
   const _ClientTasksSection({
     required this.client,
-    required this.title,
     this.includeAdditional = false,
     this.reviewOnly = false,
   });
@@ -1509,17 +1769,8 @@ class _ClientTasksSection extends StatelessWidget {
     }).toList();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
       children: [
-        Text(
-          title,
-          style: const TextStyle(
-            color: Color(0xFF14213D),
-            fontSize: 18,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 12),
         if (tasks.isEmpty)
           Container(
             padding: const EdgeInsets.all(24),
@@ -2029,7 +2280,7 @@ class _ClientLiveTrackingSectionState
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
         itemCount: _rows.length,
         separatorBuilder: (_, __) => const SizedBox(height: 10),
         itemBuilder: (context, i) {
@@ -2048,8 +2299,15 @@ class _ClientLiveTrackingSectionState
               border: Border.all(
                 color: running
                     ? const Color(0xFF93C5FD)
-                    : const Color(0xFFE2E8F0),
+                    : const Color(0xFFBDD6FC),
               ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x112563EB),
+                  blurRadius: 8,
+                  offset: Offset(0, 3),
+                ),
+              ],
             ),
             child: Row(
               children: [
@@ -2155,12 +2413,14 @@ class _WorkspaceTeamChat extends StatefulWidget {
   final String employeeName;
   final String clientName;
   final String? initialTarget;
+  final bool premiumWorkspace;
 
   const _WorkspaceTeamChat({
     super.key,
     required this.employeeName,
     required this.clientName,
     this.initialTarget,
+    this.premiumWorkspace = false,
   });
 
   @override
@@ -2409,12 +2669,15 @@ class _WorkspaceTeamChatState extends State<_WorkspaceTeamChat> {
     }
     final conversation = _conversation;
     final isGroup = _selected == _group;
+    final panelBorder = widget.premiumWorkspace
+        ? const Color(0xFFBED7FD)
+        : const Color(0xFFE2E8F0);
     final contacts = Container(
-      width: 260,
+      width: widget.premiumWorkspace ? 228 : 260,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: panelBorder),
       ),
       child: ListView(
         padding: const EdgeInsets.all(8),
@@ -2475,7 +2738,7 @@ class _WorkspaceTeamChatState extends State<_WorkspaceTeamChat> {
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(color: panelBorder),
             ),
             child: conversation.isEmpty
                 ? Center(
@@ -2558,13 +2821,16 @@ class _WorkspaceTeamChatState extends State<_WorkspaceTeamChat> {
                 onSubmitted: (_) => _send(),
                 decoration: InputDecoration(
                   hintText: isGroup
-                      ? 'Message the ${widget.clientName} team…'
+                      ? (widget.premiumWorkspace
+                            ? 'Message the team…'
+                            : 'Message the ${widget.clientName} team…')
                       : 'Write a message…',
+                  isDense: widget.premiumWorkspace,
                   filled: true,
                   fillColor: Colors.white,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    borderSide: BorderSide(color: panelBorder),
                   ),
                 ),
               ),
@@ -2572,6 +2838,11 @@ class _WorkspaceTeamChatState extends State<_WorkspaceTeamChat> {
             const SizedBox(width: 8),
             IconButton.filled(
               tooltip: 'Send',
+              style: widget.premiumWorkspace
+                  ? IconButton.styleFrom(
+                      backgroundColor: const Color(0xFF095AEC),
+                    )
+                  : null,
               onPressed: _sending ? null : _send,
               icon: _sending
                   ? const SizedBox(
@@ -2586,8 +2857,21 @@ class _WorkspaceTeamChatState extends State<_WorkspaceTeamChat> {
       ],
     );
 
+    final chatPanel = widget.premiumWorkspace
+        ? Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF6FAFF),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: panelBorder),
+            ),
+            child: chat,
+          )
+        : chat;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+      padding: widget.premiumWorkspace
+          ? const EdgeInsets.fromLTRB(16, 2, 16, 20)
+          : const EdgeInsets.fromLTRB(24, 4, 24, 24),
       child: LayoutBuilder(
         builder: (context, constraints) {
           if (constraints.maxWidth < 760) {
@@ -2615,7 +2899,7 @@ class _WorkspaceTeamChatState extends State<_WorkspaceTeamChat> {
                   onChanged: (v) => setState(() => _selected = v ?? _group),
                 ),
                 const SizedBox(height: 10),
-                Expanded(child: chat),
+                Expanded(child: chatPanel),
               ],
             );
           }
@@ -2624,7 +2908,7 @@ class _WorkspaceTeamChatState extends State<_WorkspaceTeamChat> {
             children: [
               contacts,
               const SizedBox(width: 14),
-              Expanded(child: chat),
+              Expanded(child: chatPanel),
             ],
           );
         },
@@ -2634,7 +2918,8 @@ class _WorkspaceTeamChatState extends State<_WorkspaceTeamChat> {
 }
 
 /// Same client whatever the spacing / punctuation / case.
-String _clientKey(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
+String _clientKey(String s) =>
+    s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
 
 String _dayKey(String s) => s.length >= 10 ? s.substring(0, 10) : s;
 
@@ -2653,11 +2938,6 @@ class _ClientGroup {
   const _ClientGroup(this.key, this.name, this.previous, this.current);
 
   _WorkspaceClient get head => current ?? previous!;
-
-  List<(String, _WorkspaceClient)> get cards => [
-    if (current != null) ('CURRENT', current!),
-    if (previous != null) ('PREVIOUS', previous!),
-  ];
 }
 
 /// The server puts additional work on the card of its own submit date. When
@@ -2714,7 +2994,9 @@ List<_WorkspaceClient> _attachAdditionalCards(List<_WorkspaceClient> cards) {
       continue;
     }
     final sameDay = mine
-        .where((h) => _dayKey(h.submissionDate) == _dayKey(extra.submissionDate))
+        .where(
+          (h) => _dayKey(h.submissionDate) == _dayKey(extra.submissionDate),
+        )
         .toList();
     _WorkspaceClient host;
     if (sameDay.isNotEmpty) {
@@ -2798,7 +3080,11 @@ class _WorkspaceClient {
       .fold(
         0,
         (s, t) =>
-            s + t.pendingCount + t.inProgressCount + t.onHoldCount + t.reworkCount,
+            s +
+            t.pendingCount +
+            t.inProgressCount +
+            t.onHoldCount +
+            t.reworkCount,
       );
 
   _WorkspaceClient copyWithTasks(List<_WorkspaceTask> newTasks) =>
@@ -2961,8 +3247,7 @@ class _WorkspaceTask {
 }
 
 class _ClientWorkspace extends StatefulWidget {
-  // GODIGITAL_FULL_MOBILE_SCROLL_V2
-  final Widget? mobileHeader;
+  final VoidCallback? onAddTask;
   final String employeeName;
   final EmployeeRole role;
   final bool showAssignedTasks;
@@ -2975,7 +3260,7 @@ class _ClientWorkspace extends StatefulWidget {
 
   const _ClientWorkspace({
     super.key,
-    this.mobileHeader,
+    this.onAddTask,
     required this.employeeName,
     required this.role,
     required this.showAssignedTasks,
@@ -2995,7 +3280,6 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
   List<_WorkspaceClient> _clients = [];
   // Card filters
   String _sort = 'date_asc';
-  String? _month; // 'yyyy-mm' or null = all months
   String _ribbonFilter = 'ALL';
   bool _showOlder = false;
   bool _loading = true;
@@ -3213,132 +3497,121 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
         ),
       );
     }
-    if (_clients.isEmpty) {
-      return const Center(
-        child: Text(
-          'No clients are currently assigned to you.',
-          style: TextStyle(color: Color(0xFF64748B)),
-        ),
-      );
-    }
-
     final groups = _buildGroups(_clients);
     final openGroup = widget.openGroup == null
         ? null
         : groups.where((g) => g.key == widget.openGroup).firstOrNull;
     if (openGroup != null) return _buildGroupView(openGroup);
 
-    // One card per client (its current / latest card represents it).
+    final groupsByName = {for (final group in groups) group.key: group};
     final windowed = _windowed(groups.map((g) => g.head).toList());
     final visible = _filtered(windowed);
 
-    // GODIGITAL_PINNED_FILTER_V4
-    // Welcome scrolls away; filters stay pinned on mobile.
-    if (MediaQuery.sizeOf(context).width < 600) {
-      return RefreshIndicator(
-        onRefresh: _loadClients,
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          slivers: [
-            if (widget.mobileHeader != null)
-              SliverToBoxAdapter(child: widget.mobileHeader!),
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _WorkspacePinnedFilterDelegate(
-                child: _filterBar(windowed),
-              ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Measure the workspace after the sidebar, not the full browser.
+        const inset = 16.0;
+        const gap = 12.0;
+        const trayPadding = 12.0;
+        const minCardWidth = 242.0;
+        final columns =
+            ((constraints.maxWidth - (inset + trayPadding) * 2 + gap) /
+                    (minCardWidth + gap))
+                .floor()
+                .clamp(1, 4)
+                .toInt();
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+
+        return DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFFE7F3FF), Color(0xFFF4F9FF)],
             ),
-            if (visible.isEmpty)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 20, vertical: 48),
-                  child: Center(
-                    child: Text(
-                      'No client cards match these filters.',
-                      style: TextStyle(color: Color(0xFF64748B)),
+          ),
+          child: RefreshIndicator(
+            onRefresh: _loadClients,
+            child: CustomScrollView(
+              key: const PageStorageKey('employee-client-overview'),
+              physics: const AlwaysScrollableScrollPhysics(),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(inset, 12, inset, 10),
+                    child: _WorkspaceHeader(
+                      clientCount: groups.length,
+                      onAddTask: widget.onAddTask,
                     ),
                   ),
                 ),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.only(bottom: 24),
-                sliver: SliverList.builder(
-                  itemCount: visible.length,
-                  itemBuilder: (context, index) {
-                    final client = visible[index];
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-                      child: SizedBox(
-                        height: 500,
-                        child: _RibbonedCard(
-                          ribbon: client.ribbon,
-                          additional: client.isAdditional,
-                          child: _ClientCard(
-                            client: client,
-                            onOpen: () => widget.onOpenGroup(_clientKey(client.name)),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-          ],
-        ),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _filterBar(windowed),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: _loadClients,
-            child: visible.isEmpty
-                ? ListView(
-                    children: const [
-                      SizedBox(height: 80),
-                      Center(
+                SliverToBoxAdapter(child: _filterBar(windowed)),
+                if (visible.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Center(
                         child: Text(
-                          'No client cards match these filters.',
-                          style: TextStyle(color: Color(0xFF64748B)),
+                          groups.isEmpty
+                              ? 'No clients are currently assigned to you.'
+                              : 'No client cards match these filters.',
                         ),
                       ),
-                    ],
+                    ),
                   )
-                : LayoutBuilder(
-                    builder: (context, constraints) {
-                      // Portrait cards: ~300px wide, 500px tall.
-                      var columns =
-                          ((constraints.maxWidth - 48 + 16) / (300 + 16))
-                              .floor();
-                      if (columns < 1) columns = 1;
-                      if (columns > 6) columns = 6;
-                      return GridView.builder(
-                        padding: const EdgeInsets.fromLTRB(24, 4, 24, 28),
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: columns,
-                          crossAxisSpacing: 16,
-                          mainAxisSpacing: 16,
-                          mainAxisExtent: 500,
-                        ),
-                        itemCount: visible.length,
-                        itemBuilder: (context, index) => _RibbonedCard(
-                          ribbon: visible[index].ribbon,
-                          additional: visible[index].isAdditional,
-                          child: _ClientCard(
-                            client: visible[index],
-                            onOpen: () => widget.onOpenGroup(_clientKey(visible[index].name)),
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(inset, 6, inset, 24),
+                    sliver: DecoratedSliver(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: const Color(0xFFE2EAF7)),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x141D4ED8),
+                            blurRadius: 18,
+                            offset: Offset(0, 6),
                           ),
+                        ],
+                      ),
+                      sliver: SliverPadding(
+                        padding: const EdgeInsets.all(trayPadding),
+                        sliver: SliverGrid.builder(
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: columns,
+                                crossAxisSpacing: gap,
+                                mainAxisSpacing: gap,
+                                mainAxisExtent:
+                                    282 +
+                                    170 *
+                                        (textScale - 1)
+                                            .clamp(0.0, 3.0)
+                                            .toDouble(),
+                              ),
+                          itemCount: visible.length,
+                          itemBuilder: (context, index) {
+                            final client = visible[index];
+                            final key = _clientKey(client.name);
+                            return _EmployeeCycleCard(
+                              key: ValueKey(key),
+                              client: client,
+                              hasCurrentCycle:
+                                  groupsByName[key]?.current != null,
+                              onOpen: () => widget.onOpenGroup(key),
+                            );
+                          },
                         ),
-                      );
-                    },
+                      ),
+                    ),
                   ),
+              ],
+            ),
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -3369,125 +3642,117 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     return out;
   }
 
-  Widget _metaChip(IconData icon, String text) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-    decoration: BoxDecoration(
-      color: const Color(0xFFEFF5FF),
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: const Color(0xFFBFDBFE)),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 14, color: const Color(0xFF1456C0)),
-        const SizedBox(width: 5),
-        Text(
-          text,
-          style: const TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w700,
-            color: Color(0xFF1456C0),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  /// Inside a client: previous card, current card and (tagged) additional work.
-  Widget _buildGroupView(_ClientGroup g) {
-    final cards = g.cards;
-    final head = g.head;
-    final maint = head.maintenanceDay.isNotEmpty
-        ? head.maintenanceDay
-        : (head.dueDate == null ? '' : '${head.dueDate!.day}');
-    final pkg = cards
-        .map((c) => c.$2.package)
-        .firstWhere((p) => p.isNotEmpty, orElse: () => '');
-    Color labelColor(String l) =>
-        l == 'CURRENT' ? const Color(0xFF15803D) : const Color(0xFF475569);
-
+  Widget _buildGroupView(_ClientGroup group) {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 4, 24, 28),
+      key: ValueKey(group.key),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFE2E8F0)),
+            border: Border.all(color: const Color(0xFFDCE6F5)),
           ),
           child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 10,
+            spacing: 14,
             runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              TextButton.icon(
+              FilledButton.tonalIcon(
                 onPressed: () => widget.onOpenGroup(null),
-                icon: const Icon(Icons.arrow_back_rounded, size: 17),
+                icon: const Icon(Icons.arrow_back_rounded, size: 16),
                 label: const Text('All clients'),
               ),
-              Text(
-                g.name,
-                style: const TextStyle(
-                  color: Color(0xFF14213D),
-                  fontWeight: FontWeight.w800,
-                  fontSize: 19,
-                ),
-              ),
-              if (maint.isNotEmpty)
-                _metaChip(Icons.build_circle_outlined, 'Maintain date: $maint'),
-              if (pkg.isNotEmpty) _metaChip(Icons.inventory_2_outlined, pkg),
+              Text(group.name, style: Theme.of(context).textTheme.titleLarge),
+              _WorkspaceMaintenanceStrip(day: group.head.maintenanceDay),
+              if (group.head.package.isNotEmpty) Text(group.head.package),
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         LayoutBuilder(
-          builder: (context, c) {
-            final w = c.maxWidth < 340 ? c.maxWidth : 320.0;
+          builder: (context, constraints) {
+            const gap = 14.0;
+            final width = constraints.maxWidth < 510
+                ? constraints.maxWidth
+                : ((constraints.maxWidth - gap) / 2)
+                      .clamp(0.0, 300.0)
+                      .toDouble();
+            final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final extraHeight = (scale - 1).clamp(0.0, 3.0).toDouble();
             return Wrap(
-              spacing: 16,
-              runSpacing: 18,
+              spacing: gap,
+              runSpacing: gap,
               children: [
-                for (final entry in cards)
+                for (final (label, client) in [
+                  ('Current', group.current),
+                  ('Previous', group.previous),
+                ])
                   SizedBox(
-                    width: w,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 8, left: 4),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: labelColor(entry.$1).withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            '${entry.$1} · ${_formatDate(entry.$2.submissionDate)}',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 0.4,
-                              color: labelColor(entry.$1),
+                    width: width,
+                    child: client == null
+                        ? Container(
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: const Color(0xFFDCE6F5),
+                              ),
                             ),
+                            child: Text('$label card · No cycle assigned'),
+                          )
+                        : Column(
+                            key: ValueKey((label, client.submissionDate)),
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                margin: const EdgeInsets.only(
+                                  left: 3,
+                                  bottom: 7,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: label == 'Current'
+                                      ? const Color(0xFFDCF4E8)
+                                      : const Color(0xFFE4EAF3),
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: Text(
+                                  '${label.toUpperCase()} · ${_formatDate(client.submissionDate)}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: label == 'Current'
+                                        ? const Color(0xFF166534)
+                                        : const Color(0xFF334155),
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                height: 410 + 210 * extraHeight,
+                                child: _RibbonedCard(
+                                  ribbon:
+                                      _employeeCardStatus(client) == 'CURRENT'
+                                      ? null
+                                      : _employeeCardStatus(client),
+                                  additional: client.isAdditional,
+                                  child: _ClientCard(
+                                    client: client,
+                                    showMeta: false,
+                                    statusOverride: _employeeCardStatus(client),
+                                    showCurrentCountdown: label == 'Current',
+                                    taskTileHeight: 112 + 52 * extraHeight,
+                                    onOpen: () => widget.onSelectClient(client),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                        SizedBox(
-                          height: 500,
-                          child: _RibbonedCard(
-                            ribbon: entry.$2.ribbon,
-                            additional: entry.$2.isAdditional,
-                            child: _ClientCard(
-                              client: entry.$2,
-                              showMeta: false,
-                              onOpen: () => widget.onSelectClient(entry.$2),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
               ],
             );
@@ -3510,22 +3775,11 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     }).toList();
   }
 
-  String _monthKey(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}';
-
   List<_WorkspaceClient> _filtered(List<_WorkspaceClient> source) {
     final q = widget.searchQuery.trim().toLowerCase();
     final list = source.where((c) {
       if (q.isNotEmpty && !c.name.toLowerCase().contains(q)) return false;
-      if (_month != null &&
-          (c.dueDate == null || _monthKey(c.dueDate!) != _month)) {
-        return false;
-      }
-      if (_ribbonFilter == 'ALL') return true;
-      if (_ribbonFilter == 'PENDING') return c.ribbon == null;
-      if (_ribbonFilter == 'TO REVIEW') return c.toReview > 0;
-      if (_ribbonFilter == 'ADDITIONAL') return c.isAdditional;
-      return c.ribbon == _ribbonFilter;
+      return _matchesStatus(c, _ribbonFilter);
     }).toList();
     int byDate(_WorkspaceClient a, _WorkspaceClient b) {
       final da = a.dueDate ?? DateTime(2100);
@@ -3567,286 +3821,669 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     'COMPLETED',
   ];
 
-  // GODIGITAL_RESPONSIVE_FILTER_V3
-  // Compact desktop toolbar and mobile Option B.
-  Widget _filterBar(List<_WorkspaceClient> windowed) {
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
+  static const _primaryFilters = {
+    'ALL',
+    'NEW',
+    'CURRENT',
+    'IN REVIEW',
+    'ADDITIONAL',
+    'PENDING',
+    'COMPLETED',
+  };
 
-    final monthKeys =
-        windowed
-            .map((c) => c.dueDate)
-            .whereType<DateTime>()
-            .map(_monthKey)
-            .toSet()
-            .toList()
-          ..sort();
+  bool _matchesStatus(_WorkspaceClient client, String filter) =>
+      switch (filter) {
+        'ALL' => true,
+        'TO REVIEW' => client.toReview > 0,
+        'ADDITIONAL' => client.isAdditional,
+        _ => _employeeCardStatus(client) == filter,
+      };
 
-    int countFor(String f) => switch (f) {
-      'ALL' => windowed.length,
-      'PENDING' => windowed.where((c) => c.ribbon == null).length,
-      'TO REVIEW' => windowed.where((c) => c.toReview > 0).length,
-      'ADDITIONAL' => windowed.where((c) => c.isAdditional).length,
-      _ => windowed.where((c) => c.ribbon == f).length,
+  Widget _filterBar(List<_WorkspaceClient> clients) {
+    final counts = {
+      for (final filter in _ribbonOrder)
+        filter: clients
+            .where((client) => _matchesStatus(client, filter))
+            .length,
     };
 
-    final ribbons = _ribbonOrder
-        .where((f) => f == 'ALL' || countFor(f) > 0)
-        .toList();
-
-    InputDecoration decoration(String label) => InputDecoration(
-      labelText: label,
-      isDense: true,
-      filled: true,
-      fillColor: const Color(0xFFF8FAFD),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-    );
-
-    final sortField = DropdownButtonFormField<String>(
-      key: const ValueKey('workspace-sort-v3'),
-      value: _sort,
-      isExpanded: true,
-      decoration: decoration('Sort'),
-      selectedItemBuilder: (context) => const [
-        Text('Submit date ↑', overflow: TextOverflow.ellipsis),
-        Text('Submit date ↓', overflow: TextOverflow.ellipsis),
-        Text('Client A - Z', overflow: TextOverflow.ellipsis),
-        Text('Client Z - A', overflow: TextOverflow.ellipsis),
-      ],
-      items: const [
-        DropdownMenuItem(
-          value: 'date_asc',
-          child: Text('Submit date ↑ (nearest)'),
-        ),
-        DropdownMenuItem(
-          value: 'date_desc',
-          child: Text('Submit date ↓ (latest)'),
-        ),
-        DropdownMenuItem(value: 'name_asc', child: Text('Client name A → Z')),
-        DropdownMenuItem(value: 'name_desc', child: Text('Client name Z → A')),
-      ],
-      onChanged: (value) {
-        setState(() => _sort = value ?? 'date_asc');
-      },
-    );
-
-    final monthField = DropdownButtonFormField<String?>(
-      key: ValueKey('workspace-month-v3-${monthKeys.join("-")}'),
-      value: monthKeys.contains(_month) ? _month : null,
-      isExpanded: true,
-      decoration: decoration('Month'),
-      items: [
-        const DropdownMenuItem<String?>(value: null, child: Text('All months')),
-        for (final key in monthKeys)
-          DropdownMenuItem<String?>(
-            value: key,
-            child: Text(
-              '${months[int.parse(key.substring(5)) - 1]} '
-              '${key.substring(0, 4)}',
-              overflow: TextOverflow.ellipsis,
-            ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.white, Color(0xFFF1F8FF)],
           ),
-      ],
-      onChanged: (value) {
-        setState(() => _month = value);
-      },
-    );
-
-    final olderChip = FilterChip(
-      label: const Text(
-        'Older 2m',
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-      ),
-      tooltip: 'Show older than 2 months',
-      selected: _showOlder,
-      showCheckmark: true,
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-      onSelected: (value) {
-        setState(() => _showOlder = value);
-      },
-    );
-
-    final statusChips = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final f in ribbons)
-          Padding(
-            padding: const EdgeInsets.only(right: 6),
-            child: ChoiceChip(
-              avatar: f == 'ALL'
-                  ? null
-                  : CircleAvatar(backgroundColor: _ribbonColor(f), radius: 4),
-              label: Text(
-                '${f == 'ALL'
-                    ? 'All'
-                    : f == 'TO REVIEW'
-                    ? 'Review'
-                    : f[0] + f.substring(1).toLowerCase()} ${countFor(f)}',
+          borderRadius: BorderRadius.all(Radius.circular(14)),
+          border: Border.fromBorderSide(BorderSide(color: Color(0xFFD5E7FC))),
+          boxShadow: [
+            BoxShadow(
+              color: Color(0x142563EB),
+              blurRadius: 12,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SizedBox(
+              width: 166,
+              child: DropdownButtonFormField<String>(
+                initialValue: _sort,
+                isExpanded: true,
                 style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF122B60),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
                 ),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  filled: true,
+                  fillColor: Color(0xFFF8FBFF),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(18)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(18)),
+                    borderSide: BorderSide(color: Color(0xFFB9D5FD)),
+                  ),
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 6,
+                  ),
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'date_asc',
+                    child: Text('Sort by Submit Date'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'date_desc',
+                    child: Text('Submit date ↓'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'name_asc',
+                    child: Text('Client A–Z'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'name_desc',
+                    child: Text('Client Z–A'),
+                  ),
+                ],
+                onChanged: (value) =>
+                    setState(() => _sort = value ?? 'date_asc'),
               ),
-              selected: _ribbonFilter == f,
-              showCheckmark: false,
-              visualDensity: VisualDensity.compact,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-              padding: const EdgeInsets.symmetric(horizontal: 3),
-              onSelected: (_) {
-                setState(() => _ribbonFilter = f);
-              },
             ),
-          ),
-      ],
-    );
-
-    // GODIGITAL_EMPLOYEE_TOOLBAR_V9
-    // GODIGITAL_EMPLOYEE_MONTH_V12
-    // Sort and Month share the first section.
-    // Status filters have equal widths on desktop.
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final mobile = constraints.maxWidth < 600;
-
-        if (mobile) {
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.vertical(
-                  bottom: Radius.circular(16),
+            for (final entry in counts.entries)
+              if (_primaryFilters.contains(entry.key) ||
+                  entry.key == _ribbonFilter ||
+                  entry.value > 0)
+                _WorkspaceStatusFilter(
+                  label: _workspaceStatusLabel(entry.key),
+                  count: entry.value,
+                  selected: _ribbonFilter == entry.key,
+                  onPressed: () => setState(() => _ribbonFilter = entry.key),
                 ),
-              ),
-              child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  children: [
-                    Expanded(child: SizedBox(height: 48, child: sortField)),
-                    const SizedBox(width: 8),
-                    Expanded(child: SizedBox(height: 48, child: monthField)),
-                  ],
+                const SizedBox(width: 4),
+                const Text(
+                  'Older Cards',
+                  style: TextStyle(
+                    color: Color(0xFF122B60),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-                const SizedBox(height: 10),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: statusChips,
+                Semantics(
+                  label: 'Older Cards',
+                  child: Switch(
+                    value: _showOlder,
+                    activeThumbColor: const Color(0xFF2563EB),
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    onChanged: (value) => setState(() => _showOlder = value),
+                  ),
                 ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WorkspaceStatusFilter extends StatelessWidget {
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  const _WorkspaceStatusFilter({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = selected ? Colors.white : const Color(0xFF122B60);
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Ink(
+          decoration: ShapeDecoration(
+            color: selected ? null : Colors.white,
+            gradient: selected
+                ? const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFF2563EB), Color(0xFF063EBF)],
+                  )
+                : null,
+            shape: StadiumBorder(
+              side: BorderSide(
+                color: selected
+                    ? const Color(0xFF2563EB)
+                    : const Color(0xFFC2DAFD),
               ),
             ),
-          );
-        }
-
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(bottom: Radius.circular(16)),
+          ),
+          child: InkWell(
+            onTap: onPressed,
+            customBorder: const StadiumBorder(),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: foreground,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 11,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? Colors.white.withValues(alpha: .22)
+                          : const Color(0xFFEAF3FF),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '$count',
+                      style: TextStyle(
+                        color: foreground,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-            child: SizedBox(
-            height: 48,
-            child: LayoutBuilder(
-              builder: (context, desktopConstraints) {
-                final minimumWidth = 160.0 * (ribbons.length + 2);
-                final toolbarWidth = desktopConstraints.maxWidth < minimumWidth
-                    ? minimumWidth
-                    : desktopConstraints.maxWidth;
+          ),
+        ),
+      ),
+    );
+  }
+}
 
-                return SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(
-                    width: toolbarWidth,
-                    height: 48,
-                    child: Row(
+int? _workspaceDaysLeft(_WorkspaceClient client) {
+  final due = client.dueDate;
+  if (due == null) return null;
+  final now = DateTime.now();
+  return DateTime.utc(
+    due.year,
+    due.month,
+    due.day,
+  ).difference(DateTime.utc(now.year, now.month, now.day)).inDays;
+}
+
+String _employeeCardStatus(_WorkspaceClient client) {
+  if (client.isCompleted) return 'COMPLETED';
+  if ((_workspaceDaysLeft(client) ?? 0) < 0 && client.hasOpenWork) {
+    return 'OVERDUE';
+  }
+  if (client.inProgress > 0) return 'PROCESSING';
+  if (client.onHold > 0) return 'HOLD';
+  if (client.rework > 0) return 'REWORK';
+  if (client.inReview > 0) return 'IN REVIEW';
+  return client.ribbon ?? 'PENDING';
+}
+
+String _workspaceStatusLabel(String status) => switch (status) {
+  'HOLD' => 'On hold',
+  'TO REVIEW' => 'Review',
+  _ => status[0] + status.substring(1).toLowerCase(),
+};
+
+class _WorkspaceMaintenanceStrip extends StatelessWidget {
+  final String day;
+  final bool expanded;
+
+  const _WorkspaceMaintenanceStrip({required this.day, this.expanded = false});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        colors: expanded
+            ? const [Color(0xFF063FB6), Color(0xFF007ADC)]
+            : const [Color(0xFF123B99), Color(0xFF0869BD)],
+      ),
+      borderRadius: BorderRadius.circular(9),
+    ),
+    child: DefaultTextStyle(
+      style: const TextStyle(color: Colors.white, fontSize: 12),
+      child: Row(
+        mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          if (expanded) ...[
+            const Icon(
+              Icons.calendar_today_outlined,
+              size: 14,
+              color: Colors.white,
+            ),
+            const SizedBox(width: 7),
+          ],
+          if (expanded)
+            const Expanded(child: Text('Maintenance date'))
+          else
+            const Flexible(child: Text('Maintenance date')),
+          const SizedBox(width: 8),
+          Text(
+            day.isEmpty ? 'Not set' : day,
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _WorkspaceRibbonPainter extends CustomPainter {
+  final Color color;
+
+  const _WorkspaceRibbonPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final edge = size.width;
+    final fold = size.height - 5;
+    final ribbon = Path()
+      ..moveTo(0, 0)
+      ..lineTo(edge - 9, 0)
+      ..quadraticBezierTo(edge - 4, 0, edge - 2, 6)
+      ..lineTo(edge, fold)
+      ..lineTo(16, fold)
+      ..quadraticBezierTo(11, fold, 8, fold - 5)
+      ..close();
+    final shade = Color.lerp(color, Colors.black, .30)!;
+    canvas.drawPath(
+      ribbon,
+      Paint()
+        ..shader = LinearGradient(
+          colors: [color, shade],
+        ).createShader(Offset.zero & size),
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(edge - 8, fold)
+        ..lineTo(edge, fold)
+        ..lineTo(edge - 4, size.height)
+        ..close(),
+      Paint()..color = Color.lerp(shade, Colors.black, .30)!,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_WorkspaceRibbonPainter oldDelegate) =>
+      color != oldDelegate.color;
+}
+
+class _EmployeeCycleCard extends StatefulWidget {
+  final _WorkspaceClient client;
+  final bool hasCurrentCycle;
+  final VoidCallback onOpen;
+
+  const _EmployeeCycleCard({
+    super.key,
+    required this.client,
+    this.hasCurrentCycle = false,
+    required this.onOpen,
+  });
+
+  @override
+  State<_EmployeeCycleCard> createState() => _EmployeeCycleCardState();
+}
+
+class _EmployeeCycleCardState extends State<_EmployeeCycleCard> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  Widget _overview(
+    BuildContext context, {
+    required String status,
+    required Color accent,
+    required int? days,
+    required Duration duration,
+  }) {
+    final client = widget.client;
+    final dueText = switch (days) {
+      _ when client.isCompleted => 'Completed',
+      null => 'No deadline set',
+      0 => 'Due today',
+      1 => '1 day to complete',
+      final int overdue when overdue < 0 =>
+        '${-overdue} ${overdue == -1 ? 'day' : 'days'} overdue',
+      _ => '$days days to complete',
+    };
+    final dueColor = !client.isCompleted && days != null && days <= 6
+        ? const Color(0xFFDC2626)
+        : Color.lerp(accent, Colors.black, .22)!;
+    final memberCount = client.team.length;
+    final ribbonHeight = MediaQuery.textScalerOf(context).scale(10) + 22;
+
+    return Stack(
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(12, ribbonHeight + 4, 12, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 37,
+                    height: 37,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color.lerp(accent, Colors.white, .16)!,
+                          Color.lerp(accent, const Color(0xFF0A1645), .42)!,
+                        ],
+                      ),
+                    ),
+                    child: Text(
+                      _clientInitials(client.name),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(child: SizedBox(height: 44, child: sortField)),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: SizedBox(height: 44, child: monthField),
+                        Text(
+                          client.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            height: 1.15,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0C1C46),
+                          ),
                         ),
-                        const SizedBox(width: 10),
-                        for (final f in ribbons) ...[
-                          Expanded(
-                            child: SizedBox(
-                              height: 44,
-                              child: Material(
-                                color: _ribbonFilter == f
-                                    ? const Color(0xFF1456CE)
-                                    : const Color(0xFFF8FAFD),
-                                borderRadius: BorderRadius.circular(10),
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () {
-                                    setState(() => _ribbonFilter = f);
-                                  },
-                                  child: Container(
-                                    alignment: Alignment.center,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: _ribbonFilter == f
-                                            ? const Color(0xFF1456CE)
-                                            : const Color(0xFFD8E1EF),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      '${f == 'ALL'
-                                          ? 'All'
-                                          : f == 'TO REVIEW'
-                                          ? 'Review'
-                                          : f[0] + f.substring(1).toLowerCase()} ${countFor(f)}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: _ribbonFilter == f
-                                            ? Colors.white
-                                            : const Color(0xFF25324A),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
+                        if (client.package.trim().isNotEmpty)
+                          Text(
+                            client.package,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF41577E),
                             ),
                           ),
-                          const SizedBox(width: 10),
-                        ],
                       ],
                     ),
                   ),
-                );
-              },
+                  if (client.isAdditional)
+                    const Tooltip(
+                      message: 'Additional task',
+                      child: Padding(
+                        padding: EdgeInsets.only(left: 6),
+                        child: Icon(
+                          Icons.add_task_rounded,
+                          size: 16,
+                          color: Color(0xFF4F46E5),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => _ClientCard.showTeam(context, client),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF123D92),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                  ),
+                  icon: const Icon(Icons.groups_outlined, size: 16),
+                  label: Text(
+                    'Team: $memberCount ${memberCount == 1 ? 'member' : 'members'}',
+                  ),
+                ),
+              ),
+              _WorkspaceMaintenanceStrip(
+                day: client.maintenanceDay,
+                expanded: true,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                widget.hasCurrentCycle
+                    ? 'Current task submit date'
+                    : 'Previous task submit date',
+                style: const TextStyle(fontSize: 11, color: Color(0xFF425674)),
+              ),
+              Text(
+                client.submissionDate.trim().isEmpty
+                    ? 'Not set'
+                    : _formatDate(client.submissionDate),
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF12203A),
+                ),
+              ),
+              const Spacer(),
+              const Divider(height: 5, color: Color(0xFFE0EAF9)),
+              Row(
+                children: [
+                  Icon(
+                    client.isCompleted
+                        ? Icons.check_circle_outline
+                        : Icons.schedule_rounded,
+                    size: 16,
+                    color: dueColor,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      dueText,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: dueColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: widget.onOpen,
+                    tooltip: 'Open client',
+                    visualDensity: VisualDensity.compact,
+                    style: IconButton.styleFrom(
+                      foregroundColor: const Color(0xFF1456C0),
+                      backgroundColor: const Color(0xFFEAF2FF),
+                    ),
+                    icon: AnimatedSlide(
+                      offset: _hovered && duration != Duration.zero
+                          ? const Offset(.16, 0)
+                          : Offset.zero,
+                      duration: duration,
+                      curve: Curves.easeOutCubic,
+                      child: const Icon(Icons.arrow_forward_rounded, size: 18),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        Positioned(
+          bottom: 0,
+          left: 13,
+          right: 13,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: (client.progress / 100).clamp(0.0, 1.0).toDouble(),
+              minHeight: 2,
+              color: accent,
+              backgroundColor: accent.withValues(alpha: .14),
+              semanticsLabel: 'Tasks approved',
             ),
           ),
+        ),
+        Positioned(
+          top: 0,
+          right: 0,
+          child: CustomPaint(
+            painter: _WorkspaceRibbonPainter(accent),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 5, 12, 10),
+              child: Text(
+                _workspaceStatusLabel(status).toUpperCase(),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
           ),
-        );
-      },
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final client = widget.client;
+    final status = _employeeCardStatus(client);
+    final accent = switch (status) {
+      'COMPLETED' => const Color(0xFF16A34A),
+      'CURRENT' || 'PROCESSING' => const Color(0xFF2563EB),
+      'PENDING' || 'HOLD' => const Color(0xFFD97706),
+      'IN REVIEW' => const Color(0xFF7C3AED),
+      'OVERDUE' => const Color(0xFFDC2626),
+      'NEW' => const Color(0xFF0D9488),
+      _ => _ribbonColor(status),
+    };
+    final highlighted = _hovered || _focused;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    final days = _workspaceDaysLeft(client);
+    return AnimatedContainer(
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      transform: Matrix4.translationValues(
+        0,
+        _hovered && !reduceMotion ? -3 : 0,
+        0,
+      ),
+      padding: const EdgeInsets.all(1.5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.lerp(accent, const Color(0xFF0F172A), .22)!,
+            Color.lerp(accent, Colors.white, highlighted ? .56 : .38)!,
+            accent,
+          ],
+        ),
+        boxShadow: [
+          const BoxShadow(
+            color: Color(0x140F2448),
+            blurRadius: 7,
+            offset: Offset(0, 3),
+          ),
+          BoxShadow(
+            color: accent.withValues(alpha: highlighted ? .37 : .19),
+            blurRadius: highlighted ? 18 : 8,
+            offset: Offset(0, highlighted ? 5 : 2),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14.5),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: widget.onOpen,
+          onHover: (value) => setState(() => _hovered = value),
+          onFocusChange: (value) => setState(() => _focused = value),
+          hoverColor: Colors.transparent,
+          focusColor: Colors.transparent,
+          splashColor: accent.withValues(alpha: .09),
+          child: AnimatedContainer(
+            duration: duration,
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(.35, -.2),
+                radius: .95,
+                colors: [
+                  Color.lerp(Colors.white, accent, highlighted ? .16 : .055)!,
+                  Colors.white,
+                ],
+              ),
+            ),
+            child: _overview(
+              context,
+              status: status,
+              accent: accent,
+              days: days,
+              duration: duration,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -3963,11 +4600,17 @@ class _ClientCard extends StatelessWidget {
   // Show the maintain date + package line (client list); the opened client
   // already shows them in its header.
   final bool showMeta;
+  final String? statusOverride;
+  final bool showCurrentCountdown;
+  final double taskTileHeight;
 
   const _ClientCard({
     required this.client,
     required this.onOpen,
     this.showMeta = true,
+    this.statusOverride,
+    this.showCurrentCountdown = false,
+    this.taskTileHeight = 104,
   });
 
   static Widget _taskLine(
@@ -4105,7 +4748,13 @@ class _ClientCard extends StatelessWidget {
   ) async {
     final name = '${member['employee'] ?? ''}'.trim();
     String phone = '';
-    for (final key in ['phone_number', 'phone', 'mobile', 'mobile_number', 'employee_phone']) {
+    for (final key in [
+      'phone_number',
+      'phone',
+      'mobile',
+      'mobile_number',
+      'employee_phone',
+    ]) {
       final value = '${member[key] ?? ''}'.trim();
       if (value.isNotEmpty && value.toLowerCase() != 'null') {
         phone = value;
@@ -4121,11 +4770,15 @@ class _ClientCard extends StatelessWidget {
         );
         if (response.statusCode == 200) {
           final decoded = jsonDecode(response.body);
-          final employees = (decoded is Map ? decoded['data'] : decoded) as List? ?? [];
+          final employees =
+              (decoded is Map ? decoded['data'] : decoded) as List? ?? [];
           for (final item in employees.whereType<Map>()) {
-            final foundName = '${item['full_name'] ?? item['name'] ?? ''}'.trim();
+            final foundName = '${item['full_name'] ?? item['name'] ?? ''}'
+                .trim();
             if (foundName.toLowerCase() == name.toLowerCase()) {
-              phone = '${item['phone_number'] ?? item['phone'] ?? item['mobile'] ?? ''}'.trim();
+              phone =
+                  '${item['phone_number'] ?? item['phone'] ?? item['mobile'] ?? ''}'
+                      .trim();
               break;
             }
           }
@@ -4144,13 +4797,18 @@ class _ClientCard extends StatelessWidget {
     }
     try {
       final url = Uri(scheme: 'tel', path: digits);
-      if (!await launchUrl(url, mode: LaunchMode.externalApplication) && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to start the call')));
+      if (!await launchUrl(url, mode: LaunchMode.externalApplication) &&
+          context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Unable to start the call')),
+        );
       }
     } catch (e) {
       debugPrint('Team call launch error: $e');
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to start the call')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Unable to start the call')),
+        );
       }
     }
   }
@@ -4317,10 +4975,18 @@ class _ClientCard extends StatelessWidget {
                                 Tooltip(
                                   message: 'Call',
                                   child: IconButton(
-                                    onPressed: () => _teamCall(dialogContext, member),
+                                    onPressed: () =>
+                                        _teamCall(dialogContext, member),
                                     padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                                    icon: const Icon(Icons.call_rounded, color: Color(0xFF2563EB), size: 22),
+                                    constraints: const BoxConstraints(
+                                      minWidth: 34,
+                                      minHeight: 34,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.call_rounded,
+                                      color: Color(0xFF2563EB),
+                                      size: 22,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 5),
@@ -4410,9 +5076,13 @@ class _ClientCard extends StatelessWidget {
     final teamCount = client.team.length;
     // GODIGITAL_CARD_BORDER_V1: every card gets a coloured border in its
     // status colour (blue when the card has no status ribbon).
-    final borderColor = client.ribbon == null
-        ? const Color(0xFF3B82F6)
-        : _ribbonColor(client.ribbon!);
+    final status = statusOverride ?? client.ribbon;
+    final borderColor = switch (status) {
+      null => const Color(0xFF3B82F6),
+      'CURRENT' when statusOverride != null => const Color(0xFF3B82F6),
+      _ => _ribbonColor(status),
+    };
+    final days = showCurrentCountdown ? _workspaceDaysLeft(client) : null;
     return Card(
       margin: EdgeInsets.zero,
       color: Colors.white,
@@ -4528,6 +5198,24 @@ class _ClientCard extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (days != null && days >= 0 && !client.isCompleted)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 5),
+                        child: Text(
+                          switch (days) {
+                            0 => 'Due today',
+                            1 => '1 day left',
+                            _ => '$days days left',
+                          },
+                          style: TextStyle(
+                            color: days <= 6
+                                ? const Color(0xFFB91C1C)
+                                : const Color(0xFF1456C0),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 6,
@@ -4690,7 +5378,11 @@ class _ClientCard extends StatelessWidget {
                     // Fixed-size portrait task boxes. Takes only the height
                     // left on the card (extra types become "+N more").
                     Flexible(
-                      child: _ClientStatTiles(client: client, compact: true),
+                      child: _ClientStatTiles(
+                        client: client,
+                        compact: true,
+                        tileHeight: taskTileHeight,
+                      ),
                     ),
                   ],
                 ),
@@ -4994,37 +5686,4 @@ String _statusLabel(_WorkspaceTaskStatus status) {
     case _WorkspaceTaskStatus.completed:
       return 'Complete';
   }
-}
-
-// GODIGITAL_PINNED_FILTER_DELEGATE_V4
-class _WorkspacePinnedFilterDelegate extends SliverPersistentHeaderDelegate {
-  final Widget child;
-
-  _WorkspacePinnedFilterDelegate({required this.child});
-
-  @override
-  double get minExtent => 138;
-
-  @override
-  double get maxExtent => 138;
-
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) {
-    return Material(
-      color: const Color(0xFFF4F7FC),
-      elevation: overlapsContent ? 3 : 0,
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: SizedBox(width: double.infinity, child: child),
-      ),
-    );
-  }
-
-  @override
-  bool shouldRebuild(covariant _WorkspacePinnedFilterDelegate oldDelegate) =>
-      true;
 }

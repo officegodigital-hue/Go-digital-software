@@ -1389,6 +1389,9 @@ late final AnimationController _actionController; // event-specific robot action
       case 'profile':
         Navigator.pushNamed(context, '/profile');
         break;
+      case 'shortcuts':
+        showKeyboardShortcutsHelp(context);
+        break;
       case 'logout':
         _handleLogout();
         break;
@@ -1397,8 +1400,9 @@ late final AnimationController _actionController; // event-specific robot action
 
   List<PopupMenuEntry<String>> _profileMenuItems(
     String employeeName,
-    String employeeRole,
-  ) {
+    String employeeRole, {
+    bool includeShortcuts = false,
+  }) {
     return <PopupMenuEntry<String>>[
       PopupMenuItem<String>(
         enabled: false,
@@ -1441,6 +1445,16 @@ late final AnimationController _actionController; // event-specific robot action
           title: Text('Profile', style: TextStyle(fontSize: 13)),
         ),
       ),
+      if (includeShortcuts)
+        const PopupMenuItem<String>(
+          value: 'shortcuts',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.help_outline_rounded, size: 20, color: AppColors.textGrey),
+            title: Text('Keyboard shortcuts', style: TextStyle(fontSize: 13)),
+          ),
+        ),
       const PopupMenuDivider(),
       const PopupMenuItem<String>(
         value: 'logout',
@@ -2998,8 +3012,10 @@ void _dismissPopup() {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(Icons.bolt_rounded, size: 16, color: Color(0xFFD97706)),
-                                  const SizedBox(width: 4),
+                                  if (!isSmallMobile) ...[
+                                    const Icon(Icons.bolt_rounded, size: 16, color: Color(0xFFD97706)),
+                                    const SizedBox(width: 4),
+                                  ],
                                   ShaderMask(
                                     shaderCallback: (bounds) {
                                       return LinearGradient(
@@ -3017,7 +3033,7 @@ void _dismissPopup() {
                                       ).createShader(bounds);
                                     },
                                     child: SizedBox(
-                                      width: isSmallMobile ? 58 : null,
+                                      width: isSmallMobile ? 58 : 225,
                                       child: FittedBox(
                                         fit: BoxFit.scaleDown,
                                         child: Text(
@@ -3080,9 +3096,9 @@ void _dismissPopup() {
                   ],
                 ),
                 
-                const SizedBox(width: 8),
-                const KeyboardHelpButton(size: 18, color: AppColors.textDark),
                 if (!isSmallMobile) ...[
+                  const SizedBox(width: 8),
+                  const KeyboardHelpButton(size: 18, color: AppColors.textDark),
                   const SizedBox(width: 10),
                   Container(height: 30, width: 1, color: AppColors.border),
                   const SizedBox(width: 14),
@@ -3128,8 +3144,11 @@ void _dismissPopup() {
                               ? Text(initials, style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800))
                               : null,
                         ),
-                        itemBuilder: (context) =>
-                            _profileMenuItems(employeeName.toString(), roleLabel),
+                        itemBuilder: (context) => _profileMenuItems(
+                          employeeName.toString(),
+                          roleLabel,
+                          includeShortcuts: isSmallMobile,
+                        ),
                       );
                     }
 

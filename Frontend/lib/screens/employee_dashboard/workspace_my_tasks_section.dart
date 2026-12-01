@@ -33,11 +33,11 @@ import '../../services/app_notification_center.dart';
 import 'rich_description.dart';
 import 'task_actions.dart';
 
-const _kPrimary = Color(0xFF004AAD);
-const _kInk = Color(0xFF0F172A);
+const _kPrimary = Color(0xFF0A4FC8);
+const _kInk = Color(0xFF102654);
 const _kBody = Color(0xFF334155);
 const _kMuted = Color(0xFF64748B);
-const _kBorder = Color(0xFFE2E8F0);
+const _kBorder = Color(0xFFCFDFF5);
 const _kSubRow = Color(0xFFF8FAFC);
 
 int _asInt(dynamic v) => v is int
@@ -757,7 +757,7 @@ class _WorkspaceMyTasksSectionState extends State<WorkspaceMyTasksSection> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
         children: [
           _lateBanner(),
           _categoryChips(),
@@ -804,7 +804,10 @@ class _WorkspaceMyTasksSectionState extends State<WorkspaceMyTasksSection> {
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
         decoration: BoxDecoration(
-          color: selected ? _kPrimary : (late ? const Color(0xFFFFF1F2) : Colors.white),
+          color: selected ? null : (late ? const Color(0xFFFFF1F2) : Colors.white),
+          gradient: selected
+              ? const LinearGradient(colors: [Color(0xFF093DB8), Color(0xFF0064E2)])
+              : null,
           borderRadius: BorderRadius.circular(9),
           border: Border.all(
             color: late ? const Color(0xFFDC2626) : (selected ? _kPrimary : const Color(0xFFBFDBFE)),
@@ -1077,16 +1080,14 @@ class _WorkspaceMyTasksSectionState extends State<WorkspaceMyTasksSection> {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(12),
         boxShadow: const [
-          BoxShadow(color: Color(0x08000000), blurRadius: 8, offset: Offset(0, 2)),
+          BoxShadow(color: Color(0x102563EB), blurRadius: 10, offset: Offset(0, 3)),
         ],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: Container(
           decoration: BoxDecoration(
-            color: approved
-                ? const Color(0xFFF7FEF9)
-                : (isSub ? _kSubRow : Colors.white),
+            color: isSub ? _kSubRow : Colors.white,
             border: Border(
               left: BorderSide(color: accent, width: 4),
               top: const BorderSide(color: _kBorder),
@@ -1125,7 +1126,7 @@ class _WorkspaceMyTasksSectionState extends State<WorkspaceMyTasksSection> {
                                       size: 13, color: _kPrimary),
                                 ),
                               Text(
-                                'S.No ${_str(row['display_no'])}',
+                                '${_str(group['deliverable'])} · Row ${_str(row['display_no'])}',
                                 style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w800,

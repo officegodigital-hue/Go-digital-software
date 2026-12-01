@@ -8,9 +8,11 @@ const {
 } = require('./fullReportPpt.controller');
 const {
   canAccessReportClient,
+  canEditReportPlatforms,
   isAdmin,
   listAssignedReportClients,
 } = require('../lib/reportTaskAccess');
+const { reportPlatforms, payloadPlatforms } = require('../lib/reportPlatforms');
 const {
   extractPowerPointTemplatePages,
 } = require('../services/reportTemplate.service');
@@ -124,6 +126,9 @@ async function saveDraftData(req, res) {
   if (Number(reportData.templateId) !== Number(draft.template_id)) {
     throw httpError(400, 'The report draft must use its selected template.');
   }
+  if (!(await canEditReportPlatforms(db, req.user, draft.client_name, payloadPlatforms(reportData)))) {
+    throw httpError(403, 'You can edit report data only for platforms assigned to you.');
+  }
   const serialized = JSON.stringify(reportData);
   if (Buffer.byteLength(serialized, 'utf8') > 50 * 1024 * 1024) {
     throw httpError(413, 'The saved report draft must be 50 MB or smaller.');
@@ -202,17 +207,15 @@ async function getClientWorkspace(req, res) {
     throw httpError(400, 'Month must use the YYYY-MM format.');
   }
   const selectedStatus = String(req.query.status || 'all');
-  if (!['all', 'approved', 'pending', 'draft'].includes(selectedStatus)) {
+  if (!['all', 'approved', 'pending', 'rejected', 'draft'].includes(selectedStatus)) {
     throw httpError(400, 'Unsupported report status filter.');
   }
 
-  const employeeFilter = isAdmin(req.user) ? '' : ' AND submitted_by_user_id = ?';
   const submissionParams = [client.company_name, Number(month[1]), Number(month[2])];
-  if (!isAdmin(req.user)) submissionParams.push(req.user.id);
   const [submissions] = await db.query(
     `SELECT id, report_month, report_year, payload, status, created_at
      FROM report_submissions
-     WHERE company_name = ? AND report_year = ? AND report_month = ?${employeeFilter}
+     WHERE company_name = ? AND report_year = ? AND report_month = ?
      ORDER BY created_at DESC`,
     submissionParams,
   );
@@ -269,7 +272,7 @@ async function getClientWorkspace(req, res) {
       name: saved.file_name,
       createdOn: saved.created_at,
       providers: [],
-      status: 'approved',
+      status: /_rejected_\d{4}-\d{2}\.pdf$/i.test(saved.file_name) ? 'rejected' : 'approved',
     })),
   ];
   const summary = {
@@ -518,6 +521,10 @@ async function updateScreenshot(req, res) {
     throw httpError(400, 'The selected dashboard page is not in this report template.');
   }
   const pageId = page?.id || null;
+  if (!(await canEditReportPlatforms(db, req.user, draft.client_name,
+    reportPlatforms(page?.provider_code || provider)))) {
+    throw httpError(403, 'You can upload reports only for platforms assigned to you.');
+  }
   await db.query(
     `UPDATE report_workflow_screenshots
      SET provider_name = ?, template_page_id = ? WHERE id = ? AND draft_id = ?`,

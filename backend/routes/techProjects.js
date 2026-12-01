@@ -363,7 +363,19 @@ async function shapeProjects(projects) {
      WHERE s.ended_at IS NULL AND t.project_id IN (?)`,
     [ids],
   );
+  const [recorded] = await db.query(
+    `SELECT t.project_id,
+            SUM(CASE WHEN t.kind = 'TASK' THEN TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, NOW())) ELSE 0 END) AS work_seconds,
+            SUM(CASE WHEN t.kind = 'CORRECTION' THEN TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, NOW())) ELSE 0 END) AS correction_seconds
+     FROM tech_task_sessions s JOIN tech_tasks t ON t.id = s.task_id
+     WHERE t.project_id IN (?) GROUP BY t.project_id`,
+    [ids],
+  );
   const workingSet = new Set(working.map((w) => `${w.project_id}|${norm(w.assigned_to_name)}`));
+  const timeByProject = new Map(recorded.map((r) => [Number(r.project_id), {
+    work_seconds: Number(r.work_seconds) || 0,
+    correction_seconds: Number(r.correction_seconds) || 0,
+  }]));
   const counts = await projectCounts(ids);
   return projects.map((p) => {
     const c = counts.get(Number(p.id));
@@ -379,6 +391,7 @@ async function shapeProjects(projects) {
           working: workingSet.has(`${p.id}|${norm(m.employee_name)}`),
         })),
       counts: c,
+      tracking: timeByProject.get(Number(p.id)) || { work_seconds: 0, correction_seconds: 0 },
       progress: c.total ? Math.round((c.approved * 100) / c.total) : 0,
     };
   });
@@ -1032,6 +1045,73 @@ router.get('/projects/:id/live', async (req, res) => {
     );
     return res.json({ success: true, data: await shapeTasks(rows, ctx.acc) });
   } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// One small, project-scoped read model for the workspace command center.  It
+// deliberately uses the same task sessions and Day Planner rows that power
+// task actions, the employee top bar and Live Tracking—no parallel timer or
+// performance calculation is introduced here.
+router.get('/projects/:id/insights', async (req, res) => {
+  try {
+    const ctx = await needProject(req, res, Number(req.params.id));
+    if (!ctx) return undefined;
+    const manager = ctx.acc.admin || ctx.acc.incharge;
+    const params = [ctx.project.id];
+    let where = "WHERE t.project_id = ? AND t.kind = 'TASK'";
+    if (!manager) {
+      where += ' AND LOWER(TRIM(t.assigned_to_name)) = LOWER(TRIM(?))';
+      params.push(ctx.acc.me);
+    }
+    const [rows] = await db.query(`${TASK_SQL} ${where} ORDER BY t.task_date DESC, t.id ASC`, params);
+    const tasks = await withCorrections(rows, ctx.acc);
+    const [plannerRows] = await db.query(
+      `SELECT employee_name, status, today_plan, working_hours
+       FROM day_plan_rows
+       WHERE plan_date = CURDATE() AND client_name = ?
+         AND today_plan LIKE '%[Tech Task #%'
+       ORDER BY employee_name, id ASC`,
+      [ctx.project.name],
+    ).catch(() => [[]]);
+
+    const byPerson = new Map();
+    for (const task of tasks) {
+      const name = task.assigned_to_name || 'Unassigned';
+      if (!byPerson.has(name)) {
+        byPerson.set(name, {
+          name, assigned: 0, approved: 0, in_review: 0, active: 0,
+          corrections: 0, seconds: 0,
+        });
+      }
+      const person = byPerson.get(name);
+      person.assigned += 1;
+      person.seconds += Number(task.secs) || 0;
+      if (task.status === 'APPROVED') person.approved += 1;
+      if (task.status === 'IN REVIEW') person.in_review += 1;
+      if (task.status === 'IN PROGRESS' || task.status === 'ON HOLD') person.active += 1;
+      person.corrections += (task.corrections || []).filter((c) => c.status !== 'APPROVED').length;
+    }
+    const totals = {
+      assigned: tasks.length,
+      approved: tasks.filter((t) => t.status === 'APPROVED').length,
+      in_review: tasks.filter((t) => t.status === 'IN REVIEW').length,
+      active: tasks.filter((t) => t.status === 'IN PROGRESS' || t.status === 'ON HOLD').length,
+      corrections: tasks.reduce((sum, t) => sum + (t.corrections || []).filter((c) => c.status !== 'APPROVED').length, 0),
+      seconds: tasks.reduce((sum, t) => sum + (Number(t.secs) || 0), 0),
+    };
+    return res.json({
+      success: true,
+      data: {
+        scope: manager ? 'team' : 'mine',
+        tasks,
+        planner: plannerRows,
+        people: [...byPerson.values()],
+        totals,
+      },
+    });
+  } catch (err) {
+    console.error('GET /tech-projects/projects/:id/insights ERROR:', err.message);
     return res.status(500).json({ success: false, message: err.message });
   }
 });

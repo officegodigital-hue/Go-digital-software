@@ -104,7 +104,7 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
 
   Future<void> _decide(Map<String, dynamic> s, bool approve) async {
     final id = (s['id'] as num?)?.toInt() ?? 0;
-    final noteController = TextEditingController();
+    var note = '';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -118,7 +118,7 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
             ),
             const SizedBox(height: 12),
             TextField(
-              controller: noteController,
+              onChanged: (value) => note = value.trim(),
               minLines: 2,
               maxLines: 4,
               decoration: InputDecoration(
@@ -143,13 +143,12 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
         ],
       ),
     );
-    noteController.dispose();
     if (confirmed != true) return;
     try {
       await _service.reviewSubmission(
         id,
         approve: approve,
-        note: noteController.text.trim(),
+        note: note,
       );
       if (mounted) {
         final company = s['company_name']?.toString() ?? 'the client';

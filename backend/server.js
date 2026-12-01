@@ -7,6 +7,79 @@ const path = require('path');
 const { Server } = require("socket.io");
 const cron = require('node-cron');
 const db = require('./config/db');
+const { reportPlatforms, payloadPlatforms } = require('./lib/reportPlatforms');
+
+function reportHandlerNames(value) {
+  return String(value || '').split(/,|&|\/|\band\b/i).map((name) => name.trim()).filter(Boolean);
+}
+
+// Match existing Task Manager deadlines and notify only the responsible handlers.
+async function sendReportDeadlineReminders() {
+  const [assignments] = await db.query(
+    `SELECT c.company_name AS client_name, DATE_FORMAT(ta.deadline, '%Y-%m-%d') AS due,
+            ta.ads_handling, ta.ads_platform, ta.page_handling, ta.pages_platform
+     FROM task_assignments ta
+     JOIN clients c ON LOWER(TRIM(c.company_name)) = LOWER(TRIM(ta.client_name))
+     WHERE ta.is_assigned = 1 AND COALESCE(c.is_active, 1) = 1
+       AND DATE(ta.deadline) BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 5 DAY)
+     ORDER BY ta.deadline`,
+  );
+  const groups = new Map();
+  for (const row of assignments) {
+    const period = row.due.slice(0, 7);
+    for (const [handlers, raw] of [
+      [row.ads_handling, row.ads_platform], [row.page_handling, row.pages_platform],
+    ]) {
+      const platforms = reportPlatforms(raw);
+      for (const recipient of reportHandlerNames(handlers)) {
+        const key = JSON.stringify([row.client_name.toLowerCase(), period, recipient.toLowerCase()]);
+        if (!groups.has(key)) groups.set(key, { company: row.client_name, period, recipient, due: row.due, platforms: new Set() });
+        for (const platform of platforms) groups.get(key).platforms.add(platform);
+      }
+    }
+  }
+
+  const statuses = new Map();
+  for (const group of groups.values()) {
+    const key = JSON.stringify([group.company, group.period]);
+    if (!statuses.has(key)) {
+      const [year, month] = group.period.split('-').map(Number);
+      const [rows] = await db.query(
+        `SELECT status, payload FROM report_submissions
+         WHERE company_name = ? AND report_month = ? AND report_year = ?
+         ORDER BY created_at DESC, id DESC`,
+        [group.company, month, year],
+      );
+      const latest = new Map();
+      for (const row of rows) {
+        let payload;
+        try { payload = JSON.parse(String(row.payload)); } catch (_) { continue; }
+        for (const platform of payloadPlatforms(payload)) {
+          if (!latest.has(platform)) latest.set(platform, row.status);
+        }
+      }
+      statuses.set(key, { latest, clientStatus: rows[0]?.status });
+    }
+    const { latest, clientStatus } = statuses.get(key);
+    const outstanding = [...group.platforms].filter((platform) =>
+      !['pending', 'approved'].includes(latest.get(platform)));
+    if (group.platforms.size ? !outstanding.length : ['pending', 'approved'].includes(clientStatus)) continue;
+
+    const platforms = outstanding.map((platform) => platform.replace(/_/g, ' ')).sort().join(', ');
+    const message = `Report reminder: complete ${group.company}'s ${group.period} report by ${group.due}${platforms ? ' for ' + platforms : ''}.`;
+    await db.query(
+      `INSERT INTO notifications (sender_name, recipient_name, message)
+       SELECT 'GoDigital Reports', e.full_name, ? FROM employee_users e
+       WHERE LOWER(TRIM(e.full_name)) = LOWER(TRIM(?))
+         AND COALESCE(e.is_active, 1) = 1
+         AND NOT EXISTS (
+           SELECT 1 FROM notifications n WHERE n.recipient_name = e.full_name
+             AND n.message = ? AND DATE(n.created_at) = CURDATE()
+         ) LIMIT 1`,
+      [message, group.recipient, message],
+    );
+  }
+}
 
 const attendancePolicy = require('./lib/attendancePolicy');
 const { runAutoAbsence } = require('./jobs/auto-absence');
@@ -21,6 +94,11 @@ cron.schedule('1 0 * * *', async () => {
   catch (error) { console.error('Auto-absence job failed:', error.message); }
 }, { timezone: 'Asia/Kolkata' });
 runAutoAbsence().catch((error) => console.error('Auto-absence reconciliation failed:', error.message));
+
+cron.schedule('5 9 * * *', () => {
+  sendReportDeadlineReminders().catch((error) =>
+    console.error('Report deadline reminder job failed:', error.message));
+}, { timezone: 'Asia/Kolkata' });
 
 // Auto-checkout: every minute, check open sessions for out-of-radius or no-GPS situations
 cron.schedule('* * * * *', async () => {

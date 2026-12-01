@@ -9,6 +9,7 @@ import 'data/full_report_service.dart';
 import 'report_admin_shell.dart';
 import 'report_notifications_screen.dart';
 import 'report_approvals_screen.dart';
+import 'report_activity.dart';
 import 'report_brand.dart';
 import 'report_route_names.dart';
 import 'package:godigital_portal/core/widgets/notification_robot.dart';
@@ -345,7 +346,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   };
 
   Widget _dashboard() => _pageScaffold(
-    title: 'Admin Dashboard',
+    title: 'Client Report Management',
     subtitle: 'A clear overview of your client reports and review activity.',
     action: Wrap(
       spacing: 10,
@@ -376,6 +377,31 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: const Color(0xff143abd),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 18,
+            runSpacing: 12,
+            children: [
+              const Text('Monthly client reports',
+                style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
+              FilledButton.icon(
+                onPressed: _newReport,
+                style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: _adminBlue),
+                icon: const Icon(Icons.add),
+                label: const Text('New Report'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
         FadeSlideIn(
           child: Wrap(
             spacing: 12,
@@ -581,7 +607,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       label: const Text('New report'),
       style: _primaryButtonStyle(),
     ),
-    child: _reportList(_applyQuery(_submissions)),
+    child: ReportActivity(rows: _submissions, search: _query),
   );
 
   Widget _pageScaffold({

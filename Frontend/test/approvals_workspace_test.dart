@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:godigital_portal/hrms_admin/features/approvals/approvals_page.dart';
@@ -21,6 +22,10 @@ void main() {
         final reviews = <String>[];
         var reviewed = false;
         final ranges = <Map<String, String>>[];
+        final today = DateTime.now();
+        final date = DateFormat('yyyy-MM-dd');
+        final requestDay = date.format(today);
+        final requestDateLabel = DateFormat('d MMM yyyy', 'en_US').format(today);
         final client = MockClient((request) async {
           Object data = {};
           if (request.method == 'PATCH') {
@@ -37,7 +42,7 @@ void main() {
                   'name': 'Ravi Kumar',
                   'employeeCode': 'E71',
                   'type': 'Casual Leave',
-                  'dates': '2 Nov 2026',
+                  'dates': requestDateLabel,
                   'duration': '1 Day',
                   'reason': 'Family appointment',
                   'status': reviewed ? 'Approved' : 'Pending',
@@ -47,7 +52,7 @@ void main() {
                   'name': 'Priya Devi',
                   'employeeCode': 'E72',
                   'type': 'Casual Leave',
-                  'dates': '2 Nov 2026',
+                  'dates': requestDateLabel,
                   'duration': '1 Day',
                   'reason': 'Personal work',
                   'status': 'Pending',
@@ -58,7 +63,8 @@ void main() {
             };
             final start = request.url.queryParameters['startDate'];
             final end = request.url.queryParameters['endDate'];
-            if (start != null && end != null && (start.compareTo('2026-11-02') > 0 || end.compareTo('2026-11-02') < 0)) {
+            if (start != null && end != null &&
+                (start.compareTo(requestDay) > 0 || end.compareTo(requestDay) < 0)) {
               (data as Map<String, dynamic>)['items'] = [];
             }
           }
@@ -79,8 +85,12 @@ void main() {
           expect(find.text('Request Details'), findsWidgets);
           expect(find.text('#71'), findsOneWidget);
           expect(ranges, isNotEmpty);
-          expect(ranges.last['startDate'], ranges.last['endDate']);
-          expect(find.text('Day'), findsOneWidget);
+          expect(ranges.last['startDate'], date.format(DateTime(today.year, today.month)));
+          expect(ranges.last['endDate'], date.format(DateTime(today.year, today.month + 1, 0)));
+          await tester.tap(find.text('Day'));
+          await tester.pumpAndSettle();
+          expect(ranges.last['startDate'], requestDay);
+          expect(ranges.last['endDate'], requestDay);
           final initialSearch = find.byType(TextField);
           await tester.enterText(initialSearch, 'Family appointment');
           await tester.pumpAndSettle();
@@ -97,7 +107,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('#71'), findsOneWidget);
           expect(ranges.last['startDate'], endsWith('-01'));
-          expect(ranges.last['endDate'], endsWith('-30'));
+          expect(ranges.last['endDate'], date.format(DateTime(today.year, today.month + 1, 0)));
           await tester.tap(find.text('Day'));
           await tester.pumpAndSettle();
           await tester.scrollUntilVisible(find.text('Priya Devi'), 100,

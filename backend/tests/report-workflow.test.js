@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const { detectProvider } = require('../controllers/dashboardOcr.controller');
-const { listAssignedReportClients, canAccessReportClient } = require('../lib/reportTaskAccess');
+const { listAssignedReportClients, canAccessReportClient, canEditReportPlatforms } = require('../lib/reportTaskAccess');
 const { ensureFullReportExportSchema } = require('../lib/ensureFullReportExportSchema');
 const { ensureReportWorkflowSchema } = require('../lib/ensureReportWorkflowSchema');
 const { buildReportHtml } = require('../services/reportHtml.service');
@@ -79,14 +79,31 @@ test('assigned-client access recognizes names in multi-person Task Manager assig
         return [[{ full_name: 'Jane Doe' }]];
       }
       if (sql.includes('FROM report_client_assignments')) return [[]];
+      if (sql.includes('FROM client_profiles')) return [[]];
       if (params?.[0] === 'Other Client') return [[]];
-      return [[task]];
+      return [[task, {
+        ...task,
+        task_id: 13,
+        ads_handling: '',
+        ads_platform: '',
+        page_handling: 'Other Employee',
+        pages_platform: 'Instagram (8), Facebook (4)',
+      }, {
+        ...task,
+        client_id: 4,
+        client_name: 'Unassigned client',
+        ads_handling: 'Another Employee',
+      }]];
     },
   };
 
   const clients = await listAssignedReportClients(db, 8);
   assert.equal(clients.length, 1);
   assert.equal(clients[0].assignedHandlers[0].role, 'Ads Handler');
+  assert.ok(clients[0].assignedTasks.some((row) => row.taskId === 13 && !row.canEdit));
+  assert.ok(clients[0].assignedTasks.some((row) => row.task === 'Google Ads' && row.canEdit));
   assert.equal(await canAccessReportClient(db, { id: 8 }, 'Example Client'), true);
   assert.equal(await canAccessReportClient(db, { id: 8 }, 'Other Client'), false);
+  assert.equal(await canEditReportPlatforms(db, { id: 8 }, 'Example Client', new Set(['GOOGLE_ADS'])), true);
+  assert.equal(await canEditReportPlatforms(db, { id: 8 }, 'Example Client', new Set(['INSTAGRAM'])), false);
 });

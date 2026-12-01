@@ -173,8 +173,10 @@ List<ReportProvider> providersFromTaskNames(Iterable<dynamic> tasks) {
     final name = task is Map
         ? (task['task']?.toString() ?? '')
         : task.toString();
-    final provider = providerForName(name);
-    if (provider != null && seen.add(provider.key)) out.add(provider);
+    for (final part in name.split(RegExp(r'[,;\n|]|\s+\+\s+'))) {
+      final provider = providerForName(part);
+      if (provider != null && seen.add(provider.key)) out.add(provider);
+    }
   }
   return out;
 }

@@ -1,5 +1,7 @@
 const { canAccessBusiness } = require('../middleware/businessAccess.middleware');
 const db = require('../config/db');
+const { createHash } = require('node:crypto');
+const { payloadPlatforms } = require('../lib/reportPlatforms');
 const { createNotification } = require('../routes/notifications');
 const { buildReportHtml } = require('../services/reportHtml.service');
 const { renderHtmlToPdf, renderHtmlToImages } = require('../services/fullReportRender.service');
@@ -12,6 +14,7 @@ const {
 } = require('../services/reportTemplateLibrary.service');
 const {
   canAccessReportClient,
+  canEditReportPlatforms,
   isAdmin: hasReportAdminAccess,
   listAssignedReportClients,
   reportAccessType,
@@ -209,6 +212,7 @@ async function saveClientReportHistory({
 
 async function downloadFullReportPpt(req, res) {
   try {
+    let source = req.body || {};
     const businessId = Number.parseInt(req.body?.businessId, 10);
     const screenshotOnly = req.body?.reportTemplate === 'EMPLOYEE_ADMIN';
     if (!screenshotOnly && (!Number.isSafeInteger(businessId) || businessId < 1)) {
@@ -234,17 +238,24 @@ async function downloadFullReportPpt(req, res) {
         });
       }
       const [approved] = await db.query(
-        `SELECT id FROM report_submissions
+        `SELECT payload FROM report_submissions
          WHERE company_name = ? AND report_month = ? AND report_year = ?
-           AND submitted_by_user_id = ? AND status = 'approved'
-         ORDER BY created_at DESC LIMIT 1`,
-        [company, month, year, req.user.id],
+           AND status = 'approved'
+         ORDER BY created_at DESC, id DESC`,
+        [company, month, year],
       );
-      if (!approved[0]) {
+      const selected = payloadPlatforms(source);
+      const approvedPayload = approved.map((row) => JSON.parse(row.payload.toString('utf8')))
+        .find((payload) => {
+          const platforms = payloadPlatforms(payload);
+          return platforms.size === selected.size && [...selected].every((platform) => platforms.has(platform));
+        });
+      if (!approvedPayload) {
         return res.status(403).json({ success: false, message: 'This report needs admin approval before it can be downloaded. Use "Pass report" to submit it for approval.' });
       }
+      source = approvedPayload;
     }
-    const payload = applyPreviewOverrides(req.body || {});
+    const payload = applyPreviewOverrides(source);
     const format = ['pptx', 'docx', 'pdf'].includes(req.params.format) ? req.params.format : 'pdf';
     const generated = await generateReportFile(payload, format);
     let file = generated.file;
@@ -313,6 +324,14 @@ async function saveClientProfile(req, res) {
     }
     const logo = req.body?.logoBase64 ? Buffer.from(String(req.body.logoBase64), 'base64') : null;
     const mime = String(req.body?.logoMimeType || 'image/png').slice(0, 150);
+    if (logo) {
+      const valid = (mime === 'image/png' && logo.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
+        || (mime === 'image/jpeg' && logo.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')))
+        || (mime === 'image/webp' && logo.toString('ascii', 0, 4) === 'RIFF' && logo.toString('ascii', 8, 12) === 'WEBP');
+      if (!valid || logo.length > 5 * 1024 * 1024) {
+        return res.status(422).json({ success: false, message: 'Upload a valid PNG, JPEG, or WebP logo up to 5 MB.' });
+      }
+    }
     await db.query(
       `INSERT INTO client_profiles (company_name, logo_data, logo_mime_type)
        VALUES (?,?,?)
@@ -492,12 +511,55 @@ async function submitReportForApproval(req, res) {
         message: 'You do not have a Task Manager assignment for this client.',
       });
     }
+    if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year)) {
+      return res.status(422).json({ success: false, message: 'Choose a valid reporting month.' });
+    }
+    if (isEmployee(req.user)) {
+      if (!(await canEditReportPlatforms(db, req.user, company, payloadPlatforms(body)))) {
+        return res.status(403).json({ success: false, message: 'You can submit reports only for platforms assigned to you.' });
+      }
+    }
     const submitterName = req.user?.fullName || (await userName(req.user?.id)) || 'Employee';
-    const [result] = await db.query(
-      `INSERT INTO report_submissions (company_name, report_month, report_year, payload, status, submitted_by_user_id, submitted_by_name)
-       VALUES (?,?,?,?, 'pending', ?, ?)`,
-      [company, month, year, Buffer.from(JSON.stringify(body)), req.user?.id || null, submitterName],
-    );
+    const connection = await db.getConnection();
+    const lock = createHash('sha256').update(JSON.stringify([company.trim().toLowerCase(), year, month])).digest('hex');
+    let locked = false;
+    let result;
+    try {
+      const [[row]] = await connection.query('SELECT GET_LOCK(?, 5) AS acquired', [lock]);
+      locked = row.acquired === 1;
+      if (!locked) return res.status(409).json({ success: false, message: 'A report is being submitted. Please retry.' });
+      const submitted = payloadPlatforms(body);
+      const [existing] = await connection.query(
+        `SELECT id, payload, submitted_by_user_id
+         FROM report_submissions
+         WHERE company_name = ? AND report_year = ? AND report_month = ?
+           AND status IN ('pending', 'approved')`,
+        [company, year, month],
+      );
+      for (const row of existing) {
+        let previous;
+        try { previous = JSON.parse(row.payload.toString('utf8')); } catch (_) { continue; }
+        const platforms = payloadPlatforms(previous);
+        if ([...submitted].some((platform) => platforms.has(platform))
+            || (!submitted.size && !platforms.size && Number(row.submitted_by_user_id) === Number(req.user?.id))) {
+          return res.status(409).json({
+            success: false,
+            message: 'A submission is already pending or approved for this period and platform. Submit only outstanding platforms.',
+          });
+        }
+      }
+      [result] = await connection.query(
+        `INSERT INTO report_submissions (company_name, report_month, report_year, payload, status, submitted_by_user_id, submitted_by_name)
+         VALUES (?,?,?,?, 'pending', ?, ?)`,
+        [company, month, year, Buffer.from(JSON.stringify(body)), req.user?.id || null, submitterName],
+      );
+    } finally {
+      try {
+        if (locked) await connection.query('SELECT RELEASE_LOCK(?)', [lock]);
+      } finally {
+        connection.release();
+      }
+    }
     // Notify every active admin that a report is awaiting approval.
     try {
       const [candidates] = await db.query(
@@ -531,15 +593,32 @@ async function listSubmissions(req, res) {
   try {
     const params = [];
     let sql = `SELECT id, company_name, report_month, report_year, status, submitted_by_name,
-               reviewed_by_name, review_note, created_at, reviewed_at
+               reviewed_by_name, review_note, created_at, reviewed_at, submitted_by_user_id,
+               CASE WHEN JSON_VALID(payload) THEN JSON_EXTRACT(CONVERT(payload USING utf8mb4), '$.providers') END AS providers,
+               CASE WHEN JSON_VALID(payload) THEN JSON_UNQUOTE(JSON_EXTRACT(CONVERT(payload USING utf8mb4), '$.reportName')) END AS report_name
                FROM report_submissions WHERE 1 = 1`;
     if (req.query.status) { sql += ' AND status = ?'; params.push(String(req.query.status)); }
     if (req.query.company) { sql += ' AND company_name = ?'; params.push(String(req.query.company)); }
-    // Employees only ever see their own submissions; admins see all.
-    if (isEmployee(req.user)) { sql += ' AND submitted_by_user_id = ?'; params.push(req.user.id); }
-    sql += ' ORDER BY (status = \'pending\') DESC, created_at DESC LIMIT 300';
+    if (isEmployee(req.user)) {
+      const clients = await listAssignedReportClients(db, req.user.id);
+      if (!clients.length) return res.json({ success: true, submissions: [] });
+      sql += ` AND LOWER(TRIM(company_name)) IN (${clients.map(() => '?').join(',')})`;
+      params.push(...clients.map((client) => client.name.trim().toLowerCase()));
+    }
+    sql += ' ORDER BY created_at DESC, id DESC LIMIT 300';
     const [rows] = await db.query(sql, params);
-    return res.json({ success: true, submissions: rows });
+    const visible = rows.map((row) => {
+      let providers = row.providers;
+      try { if (typeof providers === 'string' || Buffer.isBuffer(providers)) providers = JSON.parse(String(providers)); }
+      catch (_) { providers = []; }
+      const { submitted_by_user_id: owner, ...submission } = row;
+      return { ...submission, can_edit: row.status === 'rejected' &&
+        (hasReportAdminAccess(req.user) || String(owner) === String(req.user?.id)),
+        providers: Array.isArray(providers)
+        ? providers.map((item) => typeof item === 'string' ? item : item?.provider).filter(Boolean)
+        : [] };
+    });
+    return res.json({ success: true, submissions: visible });
   } catch (error) {
     console.error('listSubmissions error:', error.message);
     return res.status(500).json({ success: false, message: 'Unable to load report submissions.' });
@@ -563,11 +642,8 @@ async function latestSubmissionStatus(req, res) {
       `SELECT id, status, review_note, reviewed_by_name, reviewed_at, created_at
        FROM report_submissions
        WHERE company_name = ? AND report_month = ? AND report_year = ?
-         ${isEmployee(req.user) ? 'AND submitted_by_user_id = ?' : ''}
        ORDER BY created_at DESC LIMIT 1`,
-      isEmployee(req.user)
-        ? [company, month, year, req.user.id]
-        : [company, month, year],
+      [company, month, year],
     );
     return res.json({ success: true, submission: rows[0] || null });
   } catch (error) {
@@ -580,30 +656,52 @@ async function latestSubmissionStatus(req, res) {
 async function previewSubmission(req, res) {
   try {
     const [rows] = await db.query(
-      'SELECT payload, company_name, submitted_by_user_id FROM report_submissions WHERE id = ? LIMIT 1',
+      'SELECT payload, company_name, status FROM report_submissions WHERE id = ? LIMIT 1',
       [req.params.id],
     );
     if (!rows[0]) return res.status(404).json({ success: false, message: 'Submission not found.' });
-    if (isEmployee(req.user) && String(rows[0].submitted_by_user_id) !== String(req.user.id)) {
-      return res.status(403).json({
-        success: false,
-        message: 'You can only preview your own report submissions.',
-      });
-    }
     if (isEmployee(req.user) && !(await canAccessReportClient(db, req.user, rows[0].company_name))) {
       return res.status(403).json({
         success: false,
         message: 'You do not have a Task Manager assignment for this client.',
       });
     }
+    const format = req.params.format;
+    if (format && (!['pdf', 'pptx', 'docx'].includes(format) || rows[0].status !== 'approved')) {
+      return res.status(403).json({ success: false, message: 'Only approved reports can be downloaded.' });
+    }
     const payload = applyPreviewOverrides(JSON.parse(rows[0].payload.toString('utf8')));
-    let file = (await generateReportFile(payload, 'pdf')).file;
+    let file = (await generateReportFile(payload, format || 'pdf')).file;
     if (!Buffer.isBuffer(file)) file = Buffer.from(file);
-    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="report-preview.pdf"', 'Content-Length': file.length, 'Cache-Control': 'no-store' });
+    const type = format === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+      : format === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/pdf';
+    const disposition = format ? `attachment; filename="report.${format}"` : 'inline; filename="report-preview.pdf"';
+    res.set({ 'Content-Type': type, 'Content-Disposition': disposition, 'Content-Length': file.length, 'Cache-Control': 'no-store' });
     return res.send(file);
   } catch (error) {
     console.error('previewSubmission error:', error.message);
     return res.status(error.status || 500).json({ success: false, message: `Unable to render the preview: ${error.message}` });
+  }
+}
+
+async function editRejectedSubmission(req, res) {
+  try {
+    const [[row]] = await db.query(
+      'SELECT company_name, submitted_by_user_id, status, payload FROM report_submissions WHERE id = ? LIMIT 1',
+      [req.params.id],
+    );
+    if (!row) return res.status(404).json({ success: false, message: 'Submission not found.' });
+    const canEdit = hasReportAdminAccess(req.user) ||
+      (String(row.submitted_by_user_id) === String(req.user?.id)
+        && await canAccessReportClient(db, req.user, row.company_name));
+    if (!canEdit || row.status !== 'rejected') {
+      return res.status(403).json({ success: false, message: 'Only the assigned submitter or an administrator can revise this rejected report.' });
+    }
+    res.set('Cache-Control', 'no-store');
+    return res.json({ success: true, reportData: JSON.parse(row.payload.toString('utf8')) });
+  } catch (error) {
+    console.error('editRejectedSubmission error:', error.message);
+    return res.status(500).json({ success: false, message: 'Unable to open the report for editing.' });
   }
 }
 
@@ -659,14 +757,17 @@ async function reviewSubmission(req, res, decision) {
     if (!rows[0]) return res.status(404).json({ success: false, message: 'Submission not found.' });
     const note = String(req.body?.note || '').slice(0, 2000);
     const reviewerName = req.user?.name || (await userName(req.user?.id)) || 'Admin';
-    await db.query(
-      'UPDATE report_submissions SET status = ?, reviewed_by_user_id = ?, reviewed_by_name = ?, review_note = ?, reviewed_at = NOW() WHERE id = ?',
+    const [updated] = await db.query(
+      "UPDATE report_submissions SET status = ?, reviewed_by_user_id = ?, reviewed_by_name = ?, review_note = ?, reviewed_at = NOW() WHERE id = ? AND status = 'pending'",
       [decision, req.user?.id || null, reviewerName, note || null, req.params.id],
     );
-    // Every decision saves a PDF of the report to the client's history, so
-    // there is always a record of exactly what was approved/rejected.
+    if (!updated.affectedRows) {
+      return res.status(409).json({ success: false, message: 'This submission has already been reviewed.' });
+    }
+    // Rejections remain in the submission history with their review notes.
+    // Only approved submissions become downloadable report history.
     try {
-      if (rows[0].payload) {
+      if (decision === 'approved' && rows[0].payload) {
         const payload = applyPreviewOverrides(JSON.parse(rows[0].payload.toString('utf8')));
         const generated = await generateReportFile(payload, 'pdf');
         let file = generated.file;
@@ -716,6 +817,7 @@ module.exports = {
   listSubmissions,
   latestSubmissionStatus,
   previewSubmission,
+  editRejectedSubmission,
   previewReport,
   approveSubmission,
   rejectSubmission,

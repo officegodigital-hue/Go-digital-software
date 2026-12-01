@@ -2,7 +2,7 @@ import 'package:godigital_portal/core/widgets/notification_robot.dart';
 
 bool isReportWorkflowNotification(String? message) {
   final preview = parseNotificationMessage(message ?? '').preview.trim();
-  return RegExp(
+  return preview.toLowerCase().startsWith('report reminder:') || RegExp(
         r'^Report for .+ is ready for your approval\.',
         caseSensitive: false,
       ).hasMatch(preview) ||

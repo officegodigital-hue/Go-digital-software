@@ -587,7 +587,7 @@ function elementBounds(xml) {
 function legacyImageSlots(xml, provider) {
   return [...xml.matchAll(/<p:sp\b[\s\S]*?<\/p:sp>/g)].flatMap(([shape]) => {
     const name = shape.match(/<p:cNvPr\b[^>]*\bname="([^"]+)"/)?.[1];
-    const slot = name?.match(/^((?:Poster|Video) [1-4]) frame$/i)?.[1];
+    const slot = name?.match(/^(Poster [1-8]|Video [1-4]) frame$/i)?.[1];
     const key = slot ? 'CREATIVE_SHOWCASE_' + providerKey(slot)
       : name === 'Screenshot placeholder' ? provider : null;
     const bounds = elementBounds(shape);
@@ -595,14 +595,15 @@ function legacyImageSlots(xml, provider) {
   });
 }
 
-function removeLegacySlotDecorations(xml, frame, bounds, key, picture) {
+function removeLegacySlotDecorations(xml, frame, bounds, key, picture, label) {
   return xml.replace(/<p:sp\b[\s\S]*?<\/p:sp>/g, (shape) => {
     if (shape === frame) return picture;
     const point = elementBounds(shape);
     if (!point || point.x < bounds.x || point.x >= bounds.x + bounds.w
       || point.y < bounds.y || point.y >= bounds.y + bounds.h) return shape;
-    if (picture && key.startsWith('CREATIVE_SHOWCASE_') && /^(poster|video) [1-4]$/i.test(cellText(shape))) {
-      return shape;
+    if (picture && key.startsWith('CREATIVE_SHOWCASE_') && /^(poster [1-8]|video [1-4])$/i.test(cellText(shape))) {
+      return label ? shape.replace(/(<a:t>)[^<]*(<\/a:t>)/, (_, start, end) =>
+        start + escapeXml(label) + end) : shape;
     }
     return '';
   });
@@ -1110,6 +1111,9 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
     }
   }
   const imagesByProvider = new Map();
+  if (payload.companyLogo && screenshotBytes(payload.companyLogo)) {
+    imagesByProvider.set('CLIENT_LOGO', [payload.companyLogo]);
+  }
   for (const item of Array.isArray(payload.screenshots) ? payload.screenshots : []) {
     const key = providerKey(item?.provider);
     if (!key) throw new Error('Each uploaded screenshot needs a provider mapping.');
@@ -1119,9 +1123,12 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
     imagesByProvider.set(key, [...(imagesByProvider.get(key) || []), item]);
   }
   const placedImages = new Set();
-  const creativeSlots = ['POSTER_1', 'POSTER_2', 'POSTER_3', 'POSTER_4',
-    'VIDEO_1', 'VIDEO_2', 'VIDEO_3', 'VIDEO_4'];
   const creativeImages = imagesByProvider.get('CREATIVE_SHOWCASE') || [];
+  const posterNumber = (slot) => {
+    const video = /^VIDEO_([1-4])$/.exec(slot);
+    return video ? `POSTER_${Number(video[1]) + 4}` : slot;
+  };
+  const creativeSlots = Array.from({ length: 8 }, (_, index) => `POSTER_${index + 1}`);
   let creativeSlotIndex = 0;
   const slides = presentationSlides(presentationXml, presentationRels);
   let contentTypes = initialContentTypes;
@@ -1189,7 +1196,7 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
     const title = slideTitle(xml);
     const legacySlots = legacyImageSlots(xml, provider);
     const hasLegacyImages = legacySlots.some(({ key }) => key.startsWith('CREATIVE_SHOWCASE_')
-      ? creativeImages.some((image) => key.endsWith('_' + providerKey(image.slot)))
+      ? creativeImages.some((image) => posterNumber(key.replace(/^CREATIVE_SHOWCASE_/, '')) === posterNumber(providerKey(image.slot)))
       : imagesByProvider.has(key));
     const hasEmptyMetricCards = /name="Card [^"]+"/.test(xml) && provider && CARD_METRIC_KEYS[provider]
       && !legacySlots.length && !/<a:tbl>/.test(xml)
@@ -1206,7 +1213,7 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
           && !slideScreenshotProviders.length)
         || (provider == null && !hasFilledTemplateField && slideScreenshotProviders.length
           && !slideScreenshotProviders.some((key) => uploadedProviders.has(key)
-            || (creativeImages.length && creativeSlots.includes(key.replace(/^CREATIVE_SHOWCASE_/, '')))))
+            || (creativeImages.length && creativeSlots.includes(posterNumber(key.replace(/^CREATIVE_SHOWCASE_/, ''))))))
         || (provider == null && !sharedSlide && !hasFilledTemplateField
           && slideScreenshotProviders.isEmpty)) {
       removedSlideNodes.push(slide.node);
@@ -1216,21 +1223,22 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
       const slot = key.replace(/^CREATIVE_SHOWCASE_/, '');
       const source = key === slot
         ? imagesByProvider.get(key)?.find((image) => !placedImages.has(image))
-        : creativeImages.find((image) => providerKey(image.slot) === slot && !placedImages.has(image));
+        : creativeImages.find((image) =>
+          posterNumber(providerKey(image.slot)) === posterNumber(slot) && !placedImages.has(image));
       const picture = source ? await placeImage(source, slideNumber, key, shape) : '';
-      xml = removeLegacySlotDecorations(xml, shape, bounds, key, picture);
+      xml = removeLegacySlotDecorations(xml, shape, bounds, key, picture, source?.slot);
     }
     const shapePattern = /<p:sp\b[\s\S]*?<\/p:sp>/g;
     const shapes = [...xml.matchAll(shapePattern)];
     for (const shapeMatch of shapes) {
       const provider = screenshotToken(shapeMatch[0]);
       if (!provider) continue;
-      const namedSlot = provider.replace(/^CREATIVE_SHOWCASE_/, '');
+      const namedSlot = posterNumber(provider.replace(/^CREATIVE_SHOWCASE_/, ''));
       const slot = provider === 'CREATIVE_SHOWCASE'
         ? creativeSlots[creativeSlotIndex++]
         : creativeSlots.includes(namedSlot) ? namedSlot : null;
       const sourceImage = slot
-        ? creativeImages.find((image) => !placedImages.has(image) && providerKey(image.slot) === slot)
+        ? creativeImages.find((image) => !placedImages.has(image) && posterNumber(providerKey(image.slot)) === slot)
           || creativeImages.find((image) => !placedImages.has(image) && !image.slot)
           || imagesByProvider.get(provider)?.find((image) => !placedImages.has(image) && !image.slot)
         : imagesByProvider.get(provider)?.find((image) => !placedImages.has(image));
@@ -1241,6 +1249,19 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
       const imageLabel = sourceImage.slot ? 'CREATIVE_SHOWCASE_' + providerKey(sourceImage.slot) : provider;
       const picture = await placeImage(sourceImage, slideNumber, imageLabel, shapeMatch[0]);
       xml = xml.replace(shapeMatch[0], picture);
+    }
+    const clientLogo = imagesByProvider.get('CLIENT_LOGO')?.[0];
+    if (clientLogo && !placedImages.has(clientLogo) && slide === slides[0]) {
+      const size = presentationXml.match(/<p:sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/);
+      const width = Number(size?.[1]) || 12192000;
+      const height = Number(size?.[2]) || 6858000;
+      const side = Math.round(height * 0.12);
+      const margin = Math.round(height * 0.035);
+      const ids = [...xml.matchAll(/<p:cNvPr\b[^>]*\bid="(\d+)"/g)].map((match) => Number(match[1]));
+      const id = Math.max(0, ...ids) + 1;
+      const box = `<p:cNvPr id="${id}"/><a:xfrm><a:off x="${width - margin - side}" y="${margin}"/><a:ext cx="${side}" cy="${side}"/></a:xfrm>`;
+      const logo = await placeImage(clientLogo, slideNumber, 'CLIENT_LOGO', box);
+      xml = xml.replace('</p:spTree>', () => logo + '</p:spTree>');
     }
     xml = applyCoverPlatformFilter(xml, activeProviders);
     xml = applyLegacyCoverFields(xml, fields);

@@ -4,6 +4,7 @@ const {
   loadEmployeeRoles,
   loadRoleApplicationAccess,
 } = require('./employeeRoles');
+const { reportPlatforms } = require('./reportPlatforms');
 
 function isAdmin(user) {
   return String(user?.userType || '').toLowerCase() === 'admin'
@@ -22,6 +23,13 @@ function isAssignedName(cell, employeeName) {
   return String(cell || '')
     .split(/,|&|\/|\band\b/i)
     .some((name) => nameKey(name) === expected);
+}
+
+function assignedNames(cell) {
+  return String(cell || '')
+    .split(/,|&|\/|\band\b/i)
+    .map((name) => name.trim())
+    .filter(Boolean);
 }
 
 async function reportAccessType(db, user) {
@@ -77,10 +85,12 @@ async function listAssignedReportClients(db, userId) {
      ORDER BY c.company_name, ta.created_at DESC, ta.id DESC`,
   );
 
-  const clients = new Map();
-  for (const row of rows.filter((item) =>
+  const allowedIds = new Set(rows.filter((item) =>
     isAssignedName(item.ads_handling, employee.full_name)
-    || isAssignedName(item.page_handling, employee.full_name))) {
+    || isAssignedName(item.page_handling, employee.full_name))
+    .map((item) => Number(item.client_id)));
+  const clients = new Map();
+  for (const row of rows.filter((item) => allowedIds.has(Number(item.client_id)))) {
     const clientId = Number(row.client_id);
     let client = clients.get(clientId);
     if (!client) {
@@ -94,34 +104,34 @@ async function listAssignedReportClients(db, userId) {
       clients.set(clientId, client);
     }
 
-    if (isAssignedName(row.ads_handling, employee.full_name)) {
-      client.assignedHandlers.push({
-        role: 'Ads Handler',
-        employee: employee.full_name,
-        task: row.ads_platform || '',
-      });
-      client.assignedTasks.push({
-        taskId: Number(row.task_id),
-        role: 'Ads Handler',
-        task: row.ads_platform || '',
-        deliverables: row.deliverables || '',
-        deadline: row.deadline || null,
-      });
-    }
-    if (isAssignedName(row.page_handling, employee.full_name)) {
-      client.assignedHandlers.push({
-        role: 'Page Handler',
-        employee: employee.full_name,
-        task: row.pages_platform || '',
-      });
-      client.assignedTasks.push({
-        taskId: Number(row.task_id),
-        role: 'Page Handler',
-        task: row.pages_platform || '',
-        deliverables: row.deliverables || '',
-        deadline: row.deadline || null,
-      });
-    }
+    // Access is granted when the signed-in employee is one of the handlers,
+    // but the shared report workspace must show the complete client team and
+    // every platform — not just the signed-in employee's own assignment.
+    const addHandlerTasks = (role, names, platform) => {
+      for (const handlerName of assignedNames(names)) {
+        const task = platform || '';
+        if (!client.assignedHandlers.some((item) =>
+          item.role === role && nameKey(item.employee) === nameKey(handlerName)
+            && String(item.task || '') === task)) {
+          client.assignedHandlers.push({ role, employee: handlerName, task });
+        }
+        if (!client.assignedTasks.some((item) =>
+          item.role === role && nameKey(item.employee) === nameKey(handlerName)
+            && String(item.task || '') === task && Number(item.taskId) === Number(row.task_id))) {
+          client.assignedTasks.push({
+            taskId: Number(row.task_id),
+            role,
+            employee: handlerName,
+            canEdit: isAssignedName(handlerName, employee.full_name),
+            task,
+            deliverables: row.deliverables || '',
+            deadline: row.deadline || null,
+          });
+        }
+      }
+    };
+    addHandlerTasks('Ads Handler', row.ads_handling, row.ads_platform);
+    addHandlerTasks('Page Handler', row.page_handling, row.pages_platform);
   }
 
   // Merge in report-module-owned assignments (lib/ensureReportClientSchema.js),
@@ -129,15 +139,18 @@ async function listAssignedReportClients(db, userId) {
   // Task Manager `clients` table, so they stand on their own.
   try {
     const [reportRows] = await db.query(
-      `SELECT company_name, providers FROM report_client_assignments
-       WHERE employee_id = ? AND active = 1`,
-      [userId],
+      `SELECT company_name, employee_id, employee_name, providers
+       FROM report_client_assignments WHERE active = 1`,
     );
     const byName = new Map(
-      [...clients.values()].map((c) => [nameKey(c.name), c]),
+      [...clients.values()].map((c) => [c.name.trim().toLowerCase(), c]),
     );
+    const allowed = new Set([...byName.keys(), ...reportRows
+      .filter((row) => Number(row.employee_id) === Number(userId))
+      .map((row) => row.company_name.trim().toLowerCase())]);
     for (const row of reportRows) {
-      const key = nameKey(row.company_name);
+      const key = row.company_name.trim().toLowerCase();
+      if (!allowed.has(key)) continue;
       let client = byName.get(key);
       if (!client) {
         client = {
@@ -156,15 +169,34 @@ async function listAssignedReportClients(db, userId) {
         if (Array.isArray(parsed)) providers = parsed.map((p) => String(p));
       } catch (_) { /* ignore malformed JSON */ }
       for (const provider of providers) {
-        if (client.assignedTasks.some((t) => t.task === provider)) continue;
-        client.assignedHandlers.push({ role: 'Report Handler', task: provider });
+        client.assignedHandlers.push({ role: 'Report Handler', task: provider, employee: row.employee_name });
         client.assignedTasks.push({
           taskId: null,
           role: 'Report Handler',
+          employee: row.employee_name,
+          canEdit: Number(row.employee_id) === Number(userId),
           task: provider,
           deliverables: '',
           deadline: null,
         });
+      }
+    }
+    // A Reports assignment can grant access even when a colleague owns the
+    // corresponding Task Manager row.
+    for (const row of rows) {
+      const client = byName.get(row.client_name.trim().toLowerCase());
+      if (!client || allowedIds.has(Number(row.client_id))) continue;
+      client.id = Number(row.client_id);
+      for (const [role, names, platform] of [
+        ['Ads Handler', row.ads_handling, row.ads_platform],
+        ['Page Handler', row.page_handling, row.pages_platform],
+      ]) {
+        for (const name of assignedNames(names)) {
+          const task = { role, employee: name, task: platform || '' };
+          client.assignedHandlers.push(task);
+          client.assignedTasks.push({ ...task, taskId: Number(row.task_id),
+            deadline: row.deadline, deliverables: row.deliverables, canEdit: false });
+        }
       }
     }
   } catch (error) {
@@ -182,9 +214,9 @@ async function listAssignedReportClients(db, userId) {
          WHERE company_name IN (${names.map(() => '?').join(',')})`,
         names,
       );
-      const byName = new Map(logos.map((l) => [nameKey(l.company_name), l]));
+      const byName = new Map(logos.map((l) => [l.company_name.trim().toLowerCase(), l]));
       for (const c of all) {
-        const logo = byName.get(nameKey(c.name));
+        const logo = byName.get(c.name.trim().toLowerCase());
         if (logo?.logo_data) {
           c.logoBase64 = logo.logo_data.toString('base64');
           c.logoMimeType = logo.logo_mime_type || 'image/png';
@@ -238,8 +270,20 @@ async function canAccessReportClient(db, user, companyName) {
     || isAssignedName(row.page_handling, employee.full_name));
 }
 
+async function canEditReportPlatforms(db, user, companyName, platforms) {
+  if (isAdmin(user) || !platforms.size) return true;
+  const companyKey = companyName.trim().toLowerCase();
+  const clients = await listAssignedReportClients(db, user.id);
+  const client = clients.find((item) => item.name.trim().toLowerCase() === companyKey);
+  const allowed = new Set((client?.assignedTasks || [])
+    .filter((task) => task.canEdit)
+    .flatMap((task) => [...reportPlatforms(task.task)]));
+  return [...platforms].every((provider) => allowed.has(provider));
+}
+
 module.exports = {
   canAccessReportClient,
+  canEditReportPlatforms,
   isAdmin,
   listAssignedReportClients,
   reportAccessType,

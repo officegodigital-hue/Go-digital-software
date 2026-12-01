@@ -1731,7 +1731,9 @@ class _ContentCalendarScreenState extends State<ContentCalendarScreen> {
     final pending = rows.length - done;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
+      padding: widget.myTasksMode
+          ? const EdgeInsets.fromLTRB(16, 2, 16, 20)
+          : const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1872,7 +1874,10 @@ class _ContentCalendarScreenState extends State<ContentCalendarScreen> {
         duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
         decoration: BoxDecoration(
-          color: isSelected ? _kPrimary : Colors.white,
+          color: isSelected && !widget.myTasksMode ? _kPrimary : Colors.white,
+          gradient: isSelected && widget.myTasksMode
+              ? const LinearGradient(colors: [Color(0xFF093DB8), Color(0xFF0064E2)])
+              : null,
           borderRadius: BorderRadius.circular(9),
           border: Border.all(color: isSelected ? _kPrimary : _kTintBorder),
         ),

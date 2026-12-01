@@ -537,12 +537,33 @@ class FullReportService {
     required int id,
     required String fileName,
   }) async {
-    final bytes = await submissionPreviewBytes(id);
-    downloadFile(bytes, fileName, 'application/pdf');
+    final format = fileName.split('.').last;
+    final response = await http.get(
+      Uri.parse('$_apiBaseUrl/report-export/submissions/$id/download/$format'),
+      headers: {'Authorization': 'Bearer ${AuthSession.requireToken()}'},
+    );
+    if (response.statusCode != 200) {
+      throw FullReportException(_decodeMap(response.body)['message']?.toString() ??
+          'Unable to download the approved report.');
+    }
+    downloadFile(response.bodyBytes, fileName,
+        response.headers['content-type'] ?? 'application/octet-stream');
   }
 
   String submissionPreviewUrl(int id) =>
       '$_apiBaseUrl/report-export/submissions/$id/preview.pdf';
+
+  Future<Map<String, dynamic>> rejectedSubmissionData(int id) async {
+    final response = await http.get(
+      Uri.parse('$_apiBaseUrl/report-export/submissions/$id/edit'),
+      headers: {'Authorization': 'Bearer ${AuthSession.requireToken()}'},
+    );
+    final result = _decodeMap(response.body);
+    if (response.statusCode != 200 || result['reportData'] is! Map) {
+      throw FullReportException(result['message']?.toString() ?? 'Unable to open this report.');
+    }
+    return Map<String, dynamic>.from(result['reportData'] as Map);
+  }
 
   Future<Uint8List> submissionPreviewBytes(int id) async {
     final response = await http.get(

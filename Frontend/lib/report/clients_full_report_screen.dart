@@ -70,7 +70,10 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
           reportName: '$clientName report',
         );
         draftFields = await reportService.reportDraftFields(draftId);
-        reportDraftData = await reportService.reportDraftData(draftId);
+        final revision = widget.business['reviseSubmissionId'];
+        reportDraftData = revision is int
+            ? await reportService.rejectedSubmissionData(revision)
+            : await reportService.reportDraftData(draftId);
       }
 
       final values = <String, String>{};
@@ -234,10 +237,10 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
     'Poster 2',
     'Poster 3',
     'Poster 4',
-    'Video 1',
-    'Video 2',
-    'Video 3',
-    'Video 4',
+    'Poster 5',
+    'Poster 6',
+    'Poster 7',
+    'Poster 8',
   ];
   static const labels = <String, String>{
     'search_impressions': 'Search impressions',
@@ -625,7 +628,6 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
   Set<String>? _powerPointProviderSelection;
   bool _savingPowerPoint = false;
   String? extractingProvider;
-  String _selectedCreativeShowcaseSlot = 'Poster 1';
 
   // Mandatory, non-provider sections that always appear regardless of what the
   // admin assigned.
@@ -638,19 +640,15 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
   // Provider dashboards the admin assigned to this client (step 3/8: only
   // assigned providers). Derived from business['assignedTasks'] — each entry's
   // platform name is mapped to a dashboard section.
-  Set<String> get _assignedProviderDashboards {
-    final tasks = widget.business['assignedTasks'];
-    final result = <String>{};
-    if (tasks is List) {
-      for (final task in tasks) {
-        final name = task is Map
-            ? (task['task']?.toString() ?? '')
-            : task.toString();
-        final mapped = _providerForDetection(name);
-        if (mapped != null) result.add(mapped);
-      }
-    }
-    return result;
+  List<dynamic> get _assignedTasks => widget.business['assignedTasks'] as List? ?? const [];
+
+  Set<String> get _assignedProviderDashboards => providersFromTaskNames(_assignedTasks)
+      .map((provider) => provider.dashboardPage).toSet();
+
+  bool _canEditDashboard(String page) {
+    if (widget.business['enforcePlatformOwnership'] != true) return true;
+    final provider = providerByDashboardPage(page);
+    return provider != null && _assignedProviderDashboards.contains(page);
   }
 
   // Providers shown as upload areas. Restricted to the admin-assigned providers
@@ -658,14 +656,14 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
   // workflow is never blocked by an unmapped assignment.
   List<String> get _visibleProviders {
     final assigned = _assignedProviderDashboards;
-    if (assigned.isEmpty) return providers;
+    if (assigned.isEmpty && widget.business['enforcePlatformOwnership'] != true) return providers;
     return providers
         .where((p) => assigned.contains(p) || _alwaysShownSections.contains(p))
         .toList();
   }
 
   List<String> get _dashboardProviders => _visibleProviders
-      .where((provider) => !_alwaysShownSections.contains(provider))
+      .where((provider) => !_alwaysShownSections.contains(provider) && _canEditDashboard(provider))
       .toList();
 
   List<String> get _uploadProviderSections => <String>[
@@ -1055,8 +1053,47 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
   // "Continue to preview" runs OCR to detect each provider and place it.
   Future<void> _uploadScreenshots() => add(_needsProvider);
 
+  Widget _posterGrid() => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SectionTitle(title: 'Creative Showcase', icon: Icons.collections_outlined,
+            subtitle: '${creativeShowcaseUploads.length} of 8 posters uploaded'),
+        const SizedBox(height: 12),
+        GridView.extent(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          maxCrossAxisExtent: 170,
+          mainAxisExtent: 115,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          children: [
+            for (final slot in creativeShowcaseSlots)
+              Column(children: [
+                Expanded(child: creativeShowcaseUploads[slot] != null
+                  ? InkWell(
+                      onTap: () => _viewScreenshot(creativeShowcaseUploads[slot]!),
+                      child: FutureBuilder<Uint8List>(
+                        future: creativeShowcaseUploads[slot]!.readAsBytes(),
+                        builder: (_, snapshot) => snapshot.hasData
+                            ? Image.memory(snapshot.data!, fit: BoxFit.cover, width: double.infinity)
+                            : const Icon(Icons.image_outlined),
+                      ),
+                    )
+                  : Center(child: IconButton(tooltip: 'Upload $slot',
+                      onPressed: extracting ? null : () => addCreativeShowcaseImage(slot),
+                      icon: const Icon(Icons.add_photo_alternate_outlined)))),
+                TextButton(onPressed: extracting ? null : () => addCreativeShowcaseImage(slot),
+                    child: Text(slot, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ]),
+          ],
+        ),
+      ]),
+    ),
+  );
+
   Widget _uploadBanner() {
-    final assigned = _dashboardProviders
+    final assigned = _assignedProviderDashboards
         .map((p) => providerByDashboardPage(p))
         .whereType<ReportProvider>()
         .toList();
@@ -1472,6 +1509,12 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
           final detectedProvider = _providerForDetection(
             body['detected_provider'],
           );
+          if (detectedProvider != null && !_canEditDashboard(detectedProvider) &&
+              !manuallyAssignedImages.contains(file)) {
+            failures.add(file.name);
+            failureReasons[file.name] = 'This platform is managed by another handler.';
+            continue;
+          }
           if (manuallyAssignedImages.contains(file)) {
             selectedProvider = entry.key;
           } else if (detectedProvider == null) {
@@ -2209,6 +2252,10 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
     final payload = await _assembleReportPayload();
     if (payload == null || !mounted) return;
     try {
+      final draftId = _reportDraftId;
+      if (draftId != null) {
+        await reportService.saveReportDraftData(draftId: draftId, reportData: payload);
+      }
       await reportService.submitForApproval(payload);
       if (mounted) {
         showDialog<void>(
@@ -2823,7 +2870,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                 child: FilledButton.icon(
                   onPressed: () => setState(() => _continueFromHistory = true),
                   icon: const Icon(Icons.add),
-                  label: const Text('Create client report'),
+                  label: const Text('New Report'),
                 ),
               ),
             ],
@@ -2889,84 +2936,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                         const SizedBox(height: 12),
                       ],
                       ..._uploadProviderSections.map((provider) {
-                        if (provider == 'Creative Showcase')
-                          return Card(
-                            elevation: 0,
-                            margin: const EdgeInsets.only(bottom: 12),
-                            color: Colors.white,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              side: const BorderSide(color: Color(0xffdce8fb)),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 6,
-                              ),
-                              leading: Container(
-                                width: 42,
-                                height: 42,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xfff1f7ff),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border:
-                                      Border.all(color: const Color(0xffdce8fb)),
-                                ),
-                                child: const Icon(
-                                  Icons.collections_rounded,
-                                  color: ReportBrand.blue,
-                                  size: 21,
-                                ),
-                              ),
-                              title: const Text(
-                                'Creative Showcase',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  color: ReportBrand.navy,
-                                ),
-                              ),
-                              subtitle: Text(
-                                '${creativeShowcaseUploads.length} of 8 template slots filled • Upload JPEG, PNG, or WebP images up to 10 MB',
-                              ),
-                              trailing: Wrap(
-                                spacing: 8,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  DropdownButton<String>(
-                                    value: _selectedCreativeShowcaseSlot,
-                                    items: creativeShowcaseSlots
-                                        .map(
-                                          (slot) => DropdownMenuItem(
-                                            value: slot,
-                                            child: Text(slot),
-                                          ),
-                                        )
-                                        .toList(),
-                                    onChanged: extracting
-                                        ? null
-                                        : (slot) => setState(
-                                            () => _selectedCreativeShowcaseSlot =
-                                                slot ??
-                                                _selectedCreativeShowcaseSlot,
-                                          ),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: extracting
-                                        ? null
-                                        : () => addCreativeShowcaseImage(
-                                            _selectedCreativeShowcaseSlot,
-                                          ),
-                                    icon: const Icon(
-                                      Icons.add_photo_alternate_outlined,
-                                    ),
-                                    label: const Text('Add image'),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
+                        if (provider == 'Creative Showcase') return _posterGrid();
                         if (provider == 'Creatives Published' ||
                             provider == 'Next Month Plan') {
                           return Card(
@@ -3066,7 +3036,9 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                               ),
                             ),
                             subtitle: Text(
-                              provider == _needsProvider
+                              provider != _needsProvider && !_canEditDashboard(provider)
+                                  ? 'Upload managed by the assigned handler'
+                                  : provider == _needsProvider
                                   ? '${images.length} screenshot(s) need a provider selection.'
                                   : '${images.length} dashboard image(s) added • Upload JPEG, PNG, or WebP images between 1 MB and 10 MB',
                             ),
@@ -3078,7 +3050,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                                 : OutlinedButton.icon(
                                     onPressed: extracting
                                         ? null
-                                        : () => add(provider),
+                                        : !_canEditDashboard(provider) ? null : () => add(provider),
                                     icon: const Icon(
                                       Icons.add_photo_alternate_outlined,
                                     ),
