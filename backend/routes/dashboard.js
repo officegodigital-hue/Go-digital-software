@@ -291,7 +291,75 @@ function formatDuration(seconds) {
 // });
 
 
-// routes/dashboard.js — /summary/:employeeName route-il intha updates-ai add seiyungal:
+// A top-bar status check runs frequently. Keep its result briefly so several
+// open tabs for the same employee do not repeat the same database work.
+const assignedClientStatusCache = new Map();
+const assignedClientStatusCacheTtlMs = 60000;
+
+async function getAssignedClientStatuses(employeeName) {
+  const cacheKey = String(employeeName || '').trim().toLowerCase();
+  const cached = assignedClientStatusCache.get(cacheKey);
+  if (cached && Date.now() - cached.createdAt < assignedClientStatusCacheTtlMs) {
+    return cached.rows;
+  }
+
+  // The previous correlated EXISTS query evaluated task_list and
+  // task_assignments once for every client. It also wrapped every compared
+  // column in LOWER/TRIM, preventing normal indexes from being used. MySQL's
+  // utf8mb4_general_ci collation is already case-insensitive and ignores
+  // trailing spaces for VARCHAR comparisons, so direct equality preserves the
+  // intended matching while scanning each source table only once.
+  const [rows] = await db.query(
+    `SELECT DISTINCT
+        c.id AS clientId,
+        c.company_name AS clientName,
+        CASE WHEN c.is_active = 1 THEN 1 ELSE 0 END AS isActive
+     FROM clients c
+     INNER JOIN (
+       SELECT DISTINCT client_name
+       FROM task_list
+       WHERE employee_name = ?
+
+       UNION
+
+       SELECT DISTINCT client_name
+       FROM task_assignments
+       WHERE ? IN (
+         designer,
+         videographer,
+         video_editor,
+         ui_ux_designer,
+         developer,
+         ads_handling,
+         page_handling,
+         website_designer
+       )
+     ) AS assigned ON assigned.client_name = c.company_name
+     ORDER BY c.company_name`,
+    [employeeName, employeeName],
+  );
+
+  assignedClientStatusCache.set(cacheKey, { createdAt: Date.now(), rows });
+  return rows;
+}
+
+// Lightweight endpoint for the Employee Topbar's periodic client-status check.
+// Do not use the full dashboard summary for this request.
+router.get('/assigned-client-statuses/:employeeName', async (req, res) => {
+  const { employeeName } = req.params;
+  if (!employeeName) {
+    return res.status(400).json({ success: false, message: 'employeeName is required' });
+  }
+
+  try {
+    const assignedClientStatuses = await getAssignedClientStatuses(employeeName);
+    return res.json({ success: true, data: { assignedClientStatuses } });
+  } catch (err) {
+    console.error('GET /dashboard/assigned-client-statuses ERROR:', err.message);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // routes/dashboard.js — Complete /summary/:employeeName route with filters and metrics
 router.get('/summary/:employeeName', async (req, res) => {
   const { employeeName } = req.params;
@@ -320,7 +388,7 @@ router.get('/summary/:employeeName', async (req, res) => {
       [newClientsList],
       [holdedShootsList],
       [inactiveTodayList],
-      [assignedClientStatuses],
+      assignedClientStatuses,
       [summaryRows],
     ] = await Promise.all([
       db.query(
@@ -355,39 +423,7 @@ router.get('/summary/:employeeName', async (req, res) => {
          WHERE tl.employee_name = ? AND c.is_active = 0 AND ${inactiveDateCondition}`,
         [employeeName]
       ),
-      db.query(
-      `SELECT DISTINCT
-          c.id AS clientId,
-          c.company_name AS clientName,
-          CASE WHEN c.is_active = 1 THEN 1 ELSE 0 END AS isActive
-       FROM clients c
-       WHERE EXISTS (
-         SELECT 1
-         FROM task_list tl
-         WHERE BINARY LOWER(TRIM(tl.client_name)) =
-               BINARY LOWER(TRIM(c.company_name))
-           AND BINARY LOWER(TRIM(tl.employee_name)) =
-               BINARY LOWER(TRIM(?))
-       )
-       OR EXISTS (
-         SELECT 1
-         FROM task_assignments ta
-         WHERE BINARY LOWER(TRIM(ta.client_name)) =
-               BINARY LOWER(TRIM(c.company_name))
-           AND (
-             BINARY LOWER(TRIM(ta.designer)) = BINARY LOWER(TRIM(?))
-             OR BINARY LOWER(TRIM(ta.videographer)) = BINARY LOWER(TRIM(?))
-             OR BINARY LOWER(TRIM(ta.video_editor)) = BINARY LOWER(TRIM(?))
-             OR BINARY LOWER(TRIM(ta.ui_ux_designer)) = BINARY LOWER(TRIM(?))
-             OR BINARY LOWER(TRIM(ta.developer)) = BINARY LOWER(TRIM(?))
-             OR BINARY LOWER(TRIM(ta.ads_handling)) = BINARY LOWER(TRIM(?))
-             OR BINARY LOWER(TRIM(ta.page_handling)) = BINARY LOWER(TRIM(?))
-             OR BINARY LOWER(TRIM(ta.website_designer)) = BINARY LOWER(TRIM(?))
-           )
-       )
-       ORDER BY c.company_name`,
-        Array(9).fill(employeeName)
-      ),
+      getAssignedClientStatuses(employeeName),
       db.query(
         `SELECT
             tl.id AS task_list_id,

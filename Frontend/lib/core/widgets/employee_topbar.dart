@@ -1856,7 +1856,7 @@ class _EmployeeTopbarState extends State<EmployeeTopbar>
 
       final response = await http.get(
         Uri.parse(
-          '${ApiConfig.baseUrl}/dashboard/summary/'
+          '${ApiConfig.baseUrl}/dashboard/assigned-client-statuses/'
           '${Uri.encodeComponent(employeeName)}',
         ),
       );
