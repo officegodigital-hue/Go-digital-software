@@ -3283,6 +3283,7 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
   String _ribbonFilter = 'ALL';
   bool _showOlder = false;
   bool _loading = true;
+  bool _refreshing = false;
   String? _error;
   io.Socket? _socket;
 
@@ -3290,7 +3291,7 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
   void initState() {
     super.initState();
     if (widget.employeeName.isNotEmpty) {
-      _loadClients();
+      _loadClients(showLoader: true);
       _initSocketListener();
     }
   }
@@ -3308,6 +3309,7 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     _socket!
       ..connect()
       ..on('task_updated', (data) {
+        // Keep the visible workspace in place while socket updates arrive.
         if (mounted) _loadClients();
       })
       ..on('calendar:assigned', (_) {
@@ -3321,7 +3323,7 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     if (oldWidget.employeeName != widget.employeeName &&
         widget.employeeName.isNotEmpty) {
       _socket?.dispose();
-      _loadClients();
+      _loadClients(showLoader: true);
       _initSocketListener();
     }
   }
@@ -3335,11 +3337,15 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
   // One card per client + submit date, built only from tasks where THIS
   // employee is the assigned person. Counts are per deadline (no carry-over
   // from other dates) and "complete" means manager-approved.
-  Future<void> _loadClients() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _loadClients({bool showLoader = false}) async {
+    if (_refreshing) return;
+    _refreshing = true;
+    if (showLoader && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final uri = Uri.parse(
         '${ApiConfig.baseUrl}/workspace-tasks/cards',
@@ -3453,14 +3459,21 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
       setState(() {
         _clients = merged;
         _loading = false;
+        _error = null;
       });
       widget.onClientsLoaded(merged);
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = 'Could not load your assigned clients: $error';
+        // A transient socket/network failure must not replace the current
+        // workspace with an error screen during a background refresh.
+        if (_clients.isEmpty) {
+          _error = 'Could not load your assigned clients: $error';
+        }
         _loading = false;
       });
+    } finally {
+      _refreshing = false;
     }
   }
 
@@ -3472,7 +3485,7 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_error != null) {
+    if (_error != null && _clients.isEmpty) {
       return Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
@@ -3615,11 +3628,15 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     );
   }
 
-  /// Per client: ONLY the current card (nearest submit date today or later)
-  /// and the previous card (latest before today).
+  /// Per client, retain only current-month and next-month cycles. An old card
+  /// alone must never keep a client visible after its recurring assignment has
+  /// ended. Within that valid window, show the latest past date as Previous and
+  /// the nearest upcoming date as Current.
   List<_ClientGroup> _buildGroups(List<_WorkspaceClient> cards) {
     final t = DateTime.now();
     final today = DateTime(t.year, t.month, t.day);
+    final currentMonth = DateTime(t.year, t.month);
+    final afterNextMonth = DateTime(t.year, t.month + 2);
     DateTime due(_WorkspaceClient c) => c.dueDate ?? DateTime(2100);
     final byClient = <String, List<_WorkspaceClient>>{};
     for (final c in cards) {
@@ -3627,13 +3644,21 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     }
     final out = <_ClientGroup>[];
     byClient.forEach((key, list) {
-      list.sort((a, b) => due(a).compareTo(due(b)));
-      final upcoming = list.where((c) => !due(c).isBefore(today)).toList();
-      final past = list.where((c) => due(c).isBefore(today)).toList();
+      final validCycles = list.where((c) {
+        final date = c.dueDate;
+        return date != null &&
+            !date.isBefore(currentMonth) &&
+            date.isBefore(afterNextMonth);
+      }).toList()..sort((a, b) => due(a).compareTo(due(b)));
+      if (validCycles.isEmpty) return;
+      final upcoming = validCycles
+          .where((c) => !due(c).isBefore(today))
+          .toList();
+      final past = validCycles.where((c) => due(c).isBefore(today)).toList();
       out.add(
         _ClientGroup(
           key,
-          list.first.name,
+          validCycles.first.name,
           past.isEmpty ? null : past.last,
           upcoming.isEmpty ? null : upcoming.first,
         ),
