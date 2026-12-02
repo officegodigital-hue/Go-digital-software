@@ -7,10 +7,13 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:path_provider/path_provider.dart';
 import '../../services/api_config.dart';
 import 'package:provider/provider.dart';
 import '../../services/auth_service.dart';
 
+import 'dart:io';
 import 'dart:async';
 
 class _QuotationItemRow {
@@ -959,6 +962,19 @@ return pdf.save();
       if (pdfBytes == null || pdfBytes.isEmpty) return;
 
       final fileName = 'QT_${quotationNoController.text}.pdf';
+      try {
+        final directory = await getApplicationDocumentsDirectory();
+        final file = File('${directory.path}/$fileName');
+        await file.writeAsBytes(pdfBytes);
+
+        await Share.shareXFiles(
+          [XFile(file.path)],
+          text: 'Please find the quotation attached: ${quotationNoController.text}',
+          subject: 'Quotation: ${quotationNoController.text}',
+        );
+        return;
+      } catch (_) {}
+
       await Printing.sharePdf(bytes: pdfBytes, filename: fileName);
     } catch (e) {}
   }
