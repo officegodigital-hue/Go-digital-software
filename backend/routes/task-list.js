@@ -286,9 +286,12 @@ router.get('/additional/:employeeName', async (req, res) => {
           ) AS balance_count
 
       FROM task_list tl
+      LEFT JOIN clients c
+        ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
 
       WHERE tl.employee_name = ?
         AND tl.additional_task_id IS NOT NULL
+        AND (c.id IS NULL OR c.is_active = 1)
 
       ORDER BY tl.id DESC
       `,

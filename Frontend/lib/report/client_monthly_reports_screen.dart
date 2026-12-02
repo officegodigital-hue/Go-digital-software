@@ -312,7 +312,7 @@ class _ClientMonthlyReportsScreenState
                                 (submission['id'] as num).toInt(),
                                 period,
                               ),
-                              onDownload: submission['status'] == 'approved'
+                              onDownload: submission['status'] != 'rejected'
                                   ? () => _downloadSubmission(
                                       (submission['id'] as num).toInt(),
                                       period,

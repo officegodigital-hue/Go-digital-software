@@ -275,8 +275,9 @@ async function canEditReportPlatforms(db, user, companyName, platforms) {
   const companyKey = companyName.trim().toLowerCase();
   const clients = await listAssignedReportClients(db, user.id);
   const client = clients.find((item) => item.name.trim().toLowerCase() === companyKey);
+  const isHandler = (client?.assignedTasks || []).some((task) => task.canEdit);
+  if (!isHandler) return false;
   const allowed = new Set((client?.assignedTasks || [])
-    .filter((task) => task.canEdit)
     .flatMap((task) => [...reportPlatforms(task.task)]));
   return [...platforms].every((provider) => allowed.has(provider));
 }

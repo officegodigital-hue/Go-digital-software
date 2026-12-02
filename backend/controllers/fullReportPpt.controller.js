@@ -370,13 +370,23 @@ async function getClientsDetailed(req, res) {
       `SELECT cp.company_name AS name, cp.logo_data, cp.logo_mime_type,
          (SELECT COUNT(*) FROM client_full_report_history h WHERE h.company_name = cp.company_name) AS report_count,
          (SELECT MAX(h.created_at) FROM client_full_report_history h WHERE h.company_name = cp.company_name) AS last_report_at
-       FROM client_profiles cp`,
+       FROM client_profiles cp
+       WHERE NOT EXISTS (
+         SELECT 1 FROM clients c
+         WHERE TRIM(LOWER(c.company_name)) = TRIM(LOWER(cp.company_name))
+           AND c.is_active = 0
+       )`,
     );
     const [orphans] = await db.query(
       `SELECT h.company_name AS name, NULL AS logo_data, NULL AS logo_mime_type,
          COUNT(*) AS report_count, MAX(h.created_at) AS last_report_at
        FROM client_full_report_history h
        WHERE h.company_name NOT IN (SELECT company_name FROM client_profiles)
+         AND NOT EXISTS (
+           SELECT 1 FROM clients c
+           WHERE TRIM(LOWER(c.company_name)) = TRIM(LOWER(h.company_name))
+             AND c.is_active = 0
+         )
        GROUP BY h.company_name`,
     );
     const assigned = isEmployee(req.user)
@@ -667,8 +677,8 @@ async function previewSubmission(req, res) {
       });
     }
     const format = req.params.format;
-    if (format && (!['pdf', 'pptx', 'docx'].includes(format) || rows[0].status !== 'approved')) {
-      return res.status(403).json({ success: false, message: 'Only approved reports can be downloaded.' });
+    if (format && !['pdf', 'pptx', 'docx'].includes(format)) {
+      return res.status(403).json({ success: false, message: 'Unsupported download format.' });
     }
     const payload = applyPreviewOverrides(JSON.parse(rows[0].payload.toString('utf8')));
     let file = (await generateReportFile(payload, format || 'pdf')).file;

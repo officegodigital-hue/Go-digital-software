@@ -769,6 +769,8 @@ final Map<int, bool> _visiblePasswords = {};
 
   Widget _buildClientDirectory(bool isMobile) {
     final visibleClients = _clients.where((client) {
+      if (!_isActive(client)) return false;
+
       if (_searchQuery.isEmpty) {
         return true;
       }
