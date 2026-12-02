@@ -13,6 +13,24 @@ async function ensureFullReportExportSchema(db) {
     UNIQUE KEY uq_client_profiles_company (company_name)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 
+  // Production databases created before report logos were introduced already
+  // have client_profiles, so CREATE TABLE IF NOT EXISTS cannot add these
+  // fields. Ensure the client-list query remains compatible with them.
+  for (const [column, definition] of [
+    ['logo_data', 'MEDIUMBLOB NULL'],
+    ['logo_mime_type', 'VARCHAR(150) NULL'],
+  ]) {
+    const result = await db.query(
+      `SHOW COLUMNS FROM client_profiles LIKE '${column}'`,
+    );
+    const columns = Array.isArray(result?.[0]) ? result[0] : [];
+    if (!columns.length) {
+      await db.query(
+        `ALTER TABLE client_profiles ADD COLUMN ${column} ${definition}`,
+      );
+    }
+  }
+
   await db.query(`CREATE TABLE IF NOT EXISTS report_templates (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     scope VARCHAR(100) NOT NULL,

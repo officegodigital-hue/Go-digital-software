@@ -373,7 +373,8 @@ async function getClientsDetailed(req, res) {
        FROM client_profiles cp
        WHERE NOT EXISTS (
          SELECT 1 FROM clients c
-         WHERE TRIM(LOWER(c.company_name)) = TRIM(LOWER(cp.company_name))
+         WHERE CONVERT(TRIM(c.company_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+               CONVERT(TRIM(cp.company_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci
            AND c.is_active = 0
        )`,
     );
@@ -381,10 +382,15 @@ async function getClientsDetailed(req, res) {
       `SELECT h.company_name AS name, NULL AS logo_data, NULL AS logo_mime_type,
          COUNT(*) AS report_count, MAX(h.created_at) AS last_report_at
        FROM client_full_report_history h
-       WHERE h.company_name NOT IN (SELECT company_name FROM client_profiles)
+       WHERE NOT EXISTS (
+         SELECT 1 FROM client_profiles cp
+         WHERE CONVERT(TRIM(cp.company_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+               CONVERT(TRIM(h.company_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci
+       )
          AND NOT EXISTS (
            SELECT 1 FROM clients c
-           WHERE TRIM(LOWER(c.company_name)) = TRIM(LOWER(h.company_name))
+           WHERE CONVERT(TRIM(c.company_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                 CONVERT(TRIM(h.company_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci
              AND c.is_active = 0
          )
        GROUP BY h.company_name`,

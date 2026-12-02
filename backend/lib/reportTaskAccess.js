@@ -79,7 +79,8 @@ async function listAssignedReportClients(db, userId) {
        ta.deadline
      FROM task_assignments ta
      INNER JOIN clients c
-       ON LOWER(TRIM(c.company_name)) = LOWER(TRIM(ta.client_name))
+       ON CONVERT(TRIM(c.company_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+          CONVERT(TRIM(ta.client_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci
      WHERE ta.is_assigned = 1
        AND COALESCE(c.is_active, 1) = 1
      ORDER BY c.company_name, ta.created_at DESC, ta.id DESC`,
@@ -258,8 +259,10 @@ async function canAccessReportClient(db, user, companyName) {
     `SELECT ta.ads_handling, ta.page_handling
      FROM task_assignments ta
      INNER JOIN clients c
-       ON LOWER(TRIM(c.company_name)) = LOWER(TRIM(ta.client_name))
-     WHERE LOWER(TRIM(c.company_name)) = LOWER(TRIM(?))
+       ON CONVERT(TRIM(c.company_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+          CONVERT(TRIM(ta.client_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci
+     WHERE CONVERT(TRIM(c.company_name) USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+           CONVERT(TRIM(?) USING utf8mb4) COLLATE utf8mb4_unicode_ci
        AND COALESCE(c.is_active, 1) = 1
        AND ta.is_assigned = 1
      `,
