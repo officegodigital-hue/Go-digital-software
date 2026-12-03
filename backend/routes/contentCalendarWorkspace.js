@@ -26,6 +26,7 @@ router.use(async (req, res, next) => {
   }
 });
 const editableFields = {
+  assigned_task_type: 'assigned_task_type',
   hook_headline: 'hook_headline',
   description_points: 'description',
   caption: 'caption',
@@ -212,7 +213,7 @@ async function ensureCalendarDayPlan(connection, row, user, status, insertAlways
 
 async function syncAssignedTaskDetails(connection, calendarId) {
   const [rows] = await connection.query(
-    `SELECT task_item_id, deliverable, hook_headline, description, caption, cta,
+    `SELECT task_item_id, deliverable, assigned_task_type, hook_headline, description, caption, cta,
             submit_date, publish_date, notes, description_rich, cc_handoff_at
      FROM content_calendar WHERE id = ?`,
     [calendarId],
@@ -261,7 +262,7 @@ async function findEmployee(connection, employeeId, employeeName) {
 
 function employeeTaskDescription(row) {
   return [
-    row.hook_headline || row.deliverable,
+    row.assigned_task_type || row.hook_headline || row.deliverable,
     row.description,
     row.caption && `Caption: ${row.caption}`,
     row.cta && `CTA: ${row.cta}`,
@@ -311,6 +312,11 @@ async function syncAssignedTasksToCalendar(clientName) {
 
     for (const assignment of assignments) {
       for (const role of assignedTaskRoles) {
+        // Video work is optional per assignment/month.  Keep inactive source
+        // rows as history, but never materialise a disabled role as pending
+        // work in the employee workspace.
+        if (role.role === 'videographer' && Number(assignment.video_shoot_enabled ?? 1) !== 1) continue;
+        if (role.role === 'video_editor' && Number(assignment.video_editor_enabled ?? 1) !== 1) continue;
         const employeeName = String(assignment[role.employee] || '').trim();
         if (!employeeName || employeeName.toUpperCase() === 'NONE') continue;
         names.add(normalizeTaskName(employeeName));

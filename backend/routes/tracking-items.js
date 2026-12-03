@@ -8,6 +8,27 @@ const { createNotification } = require('./notifications');
 const { autoHoldForEmployee } = require('../lib/autoHold');
 const { syncDayPlanForItem } = require('../lib/dayPlanSync');
 
+let taskActionHistoryReady;
+async function ensureTaskActionHistory() {
+  if (taskActionHistoryReady) return taskActionHistoryReady;
+  taskActionHistoryReady = db.query(`CREATE TABLE IF NOT EXISTS task_action_history (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, tracking_item_id BIGINT NOT NULL,
+    actor_id BIGINT NULL, action VARCHAR(20) NOT NULL,
+    previous_state JSON NOT NULL, next_state JSON NOT NULL,
+    undone_at DATETIME NULL, undone_by BIGINT NULL, redone_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_task_action_history (tracking_item_id, created_at)
+  )`).catch((error) => { taskActionHistoryReady = null; throw error; });
+  return taskActionHistoryReady;
+}
+
+const actionSnapshotColumns = ['status', 'review_status', 'start_time', 'complete_time', 'reject_time', 'duration_secs', 'performance', 'comment', ...Array.from({ length: 10 }, (_, i) => [`hold_time_${i + 1}`, `restart_time_${i + 1}`]).flat()];
+function snapshotTask(row) { return Object.fromEntries(actionSnapshotColumns.map((key) => [key, row[key] ?? null])); }
+async function writeActionHistory(connection, itemId, actorId, action, before, after) {
+  await ensureTaskActionHistory();
+  await connection.query('INSERT INTO task_action_history (tracking_item_id,actor_id,action,previous_state,next_state) VALUES (?,?,?,?,?)', [itemId, actorId || null, action, JSON.stringify(snapshotTask(before)), JSON.stringify(snapshotTask(after))]);
+}
+
 // Helper to broadcast task updates via Socket.io
 // Broadcast task updates via Socket.io — after the Day Planner status for
 // that employee/client has been brought up to date, so every page that
@@ -720,6 +741,8 @@ router.post('/:id/start', async (req, res) => {
        WHERE id = ?`,
       [id],
     );
+    const [[afterStart]] = await connection.query('SELECT * FROM time_tracking_task_items WHERE id = ?', [id]);
+    await writeActionHistory(connection, id, req.user?.id, 'START', target, afterStart);
     await connection.commit();
 
     for (const autoHeldId of autoHeldIds) {
@@ -826,6 +849,8 @@ router.post('/:id/hold', async (req, res) => {
       `UPDATE time_tracking_task_items SET duration_secs = ? WHERE id = ?`,
       [durationSecs, id]
     );
+    const [[afterHold]] = await db.query('SELECT * FROM time_tracking_task_items WHERE id = ?', [id]);
+    await writeActionHistory(db, id, req.user?.id, 'HOLD', row, afterHold);
 
     // 4. Get employee name
 const [[task]] = await db.query(
@@ -860,7 +885,7 @@ router.post('/:id/complete', async (req, res) => {
 
   try {
     const [[current]] = await db.query(
-      `SELECT id, status, review_status FROM time_tracking_task_items WHERE id = ?`,
+      `SELECT * FROM time_tracking_task_items WHERE id = ?`,
       [id]
     );
     if (!current) {
@@ -891,6 +916,8 @@ router.post('/:id/complete', async (req, res) => {
       `UPDATE time_tracking_task_items SET duration_secs = ?, performance = ? WHERE id = ?`,
       [durationSecs, performance, id]
     );
+    const [[afterComplete]] = await db.query('SELECT * FROM time_tracking_task_items WHERE id = ?', [id]);
+    await writeActionHistory(db, id, req.user?.id, 'COMPLETE', current, afterComplete);
 
     // Put (or put back) the row in the manager's review queue.
     const [review] = await db.query(
@@ -1042,6 +1069,8 @@ router.post('/:id/restart', async (req, res) => {
        WHERE id = ?`,
       [id]
     );
+    const [[afterRestart]] = await connection.query('SELECT * FROM time_tracking_task_items WHERE id = ?', [id]);
+    await writeActionHistory(connection, id, req.user?.id, 'RESTART', row, afterRestart);
 
     await connection.commit();
     for (const autoHeldId of autoHeldIds) {
@@ -1072,6 +1101,62 @@ router.post('/:id/restart', async (req, res) => {
     connection?.release();
   }
 });
+
+function canManageTask(req, row) {
+  const role = String(req.user?.role || req.user?.userType || '').toLowerCase();
+  return Boolean(req.user?.isMainAdmin) || role === 'admin' ||
+    Number(req.user?.id) === Number(row.employee_id) ||
+    String(req.user?.fullName || '').trim().toLowerCase() === String(row.employee_name || '').trim().toLowerCase();
+}
+async function applyTaskSnapshot(connection, itemId, state) {
+  const keys = actionSnapshotColumns.filter((key) => Object.prototype.hasOwnProperty.call(state, key));
+  if (!keys.length) return;
+  await connection.query(
+    `UPDATE time_tracking_task_items SET ${keys.map((key) => `\`${key}\` = ?`).join(', ')} WHERE id = ?`,
+    [...keys.map((key) => state[key]), itemId],
+  );
+}
+
+// Undo/redo is history-backed, transactionally locked, and intentionally does
+// not touch approved work.  It restores timer columns as well as status so the
+// live tracker and reports recalculate from the same persisted source.
+for (const operation of ['undo', 'redo']) {
+  router.post('/:id/' + operation, async (req, res) => {
+    const id = Number(req.params.id);
+    let connection;
+    try {
+      await ensureTaskActionHistory();
+      connection = await db.getConnection();
+      await connection.beginTransaction();
+      const [[item]] = await connection.query(
+        `SELECT tti.*,tl.employee_id,tl.employee_name FROM time_tracking_task_items tti
+         JOIN task_list tl ON tl.id=tti.task_list_id WHERE tti.id=? FOR UPDATE`, [id]);
+      if (!item) { await connection.rollback(); return res.status(404).json({ success: false, message: 'Tracking item not found' }); }
+      if (!canManageTask(req, item)) { await connection.rollback(); return res.status(403).json({ success: false, message: 'You are not allowed to change this task' }); }
+      if (String(item.review_status || '').toUpperCase() === 'APPROVED') { await connection.rollback(); return res.status(409).json({ success: false, message: 'Approved work is locked' }); }
+      const condition = operation === 'undo' ? 'undone_at IS NULL' : 'undone_at IS NOT NULL AND redone_at IS NULL';
+      const [[history]] = await connection.query(
+        `SELECT * FROM task_action_history WHERE tracking_item_id=? AND ${condition} ORDER BY id DESC LIMIT 1 FOR UPDATE`, [id]);
+      if (!history) { await connection.rollback(); return res.status(409).json({ success: false, message: `Nothing available to ${operation}` }); }
+      const state = JSON.parse(operation === 'undo' ? history.previous_state : history.next_state);
+      await applyTaskSnapshot(connection, id, state);
+      if (operation === 'undo') {
+        await connection.query('UPDATE task_action_history SET undone_at=NOW(),undone_by=?,redone_at=NULL WHERE id=?', [req.user?.id || null, history.id]);
+        if (history.action === 'COMPLETE') await connection.query('DELETE FROM manager_review WHERE tracking_item_id=?', [id]);
+      } else {
+        await connection.query('UPDATE task_action_history SET undone_at=NULL,redone_at=NOW() WHERE id=?', [history.id]);
+        if (history.action === 'COMPLETE') await connection.query(`INSERT INTO manager_review (tracking_item_id,manager_action,reviewed_at) VALUES (?,'ACTION',NOW()) ON DUPLICATE KEY UPDATE manager_action='ACTION',reviewed_at=NOW()`, [id]);
+      }
+      await connection.commit();
+      await logLiveTrackingHistory(db, id, operation.toUpperCase());
+      emitTaskUpdate(req, id, operation.toUpperCase());
+      return res.json({ success: true, message: `Task action ${operation}ne`, action: history.action });
+    } catch (err) {
+      if (connection) await connection.rollback();
+      return res.status(500).json({ success: false, message: err.message });
+    } finally { connection?.release(); }
+  });
+}
 
 // POST /api/tracking-items/:id/complete
 // POST /api/tracking-items/:id/complete

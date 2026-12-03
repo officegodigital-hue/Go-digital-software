@@ -292,6 +292,30 @@ class _WorkspaceMyTasksSectionState extends State<WorkspaceMyTasksSection> {
   bool _isLate(Map<String, dynamic> group) =>
       _late.any((i) => i['key'] == group['key']);
 
+  Future<void> _deleteAdditionalTask(Map<String, dynamic> group) async {
+    final id = _asInt(group['task_list_id']);
+    if (id <= 0) return;
+    final confirmed = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+      title: const Text('Delete additional task?'),
+      content: Text('Delete "${_str(group['deliverable'])}"? Uncompleted rows will be removed. Completed work is kept as history.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFFDC2626),
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () => Navigator.pop(c, true),
+          icon: const Icon(Icons.delete_forever_rounded),
+          label: const Text('Delete'),
+        )],
+    ));
+    if (confirmed != true) return;
+    final res = await http.delete(Uri.parse('$_base/workspace-tasks/additional-task/$id').replace(
+      queryParameters: {'employee': widget.employeeName}), headers: _headers);
+    _snack(res.statusCode == 200 ? 'Additional task deleted' : _messageFrom(res, 'Unable to delete additional task'));
+    if (res.statusCode == 200) _load();
+  }
+
   /// Red banner: tasks that are past the admin's start / complete deadline.
   Widget _lateBanner() {
     if (_late.isEmpty) return const SizedBox.shrink();
@@ -890,6 +914,17 @@ class _WorkspaceMyTasksSectionState extends State<WorkspaceMyTasksSection> {
             const Color(0xFFFEF3C7), const Color(0xFF92400E)),
         _chip('Completed: ${count('APPROVED')}',
             const Color(0xFFDCFCE7), const Color(0xFF15803D)),
+        if (group['editable'] == true && '${group['key']}'.startsWith('additional:'))
+          FilledButton.icon(
+            onPressed: () => _deleteAdditionalTask(group),
+            icon: const Icon(Icons.delete_outline_rounded, size: 16),
+            label: const Text('Delete'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+              elevation: 2,
+            ),
+          ),
       ],
     );
   }
@@ -1448,18 +1483,22 @@ class _WorkspaceMyTasksSectionState extends State<WorkspaceMyTasksSection> {
   }
 
   Widget _actionButton(String label, Color color, IconData icon, VoidCallback? onTap) {
-    return OutlinedButton.icon(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: color,
-        side: BorderSide(color: color.withValues(alpha: 0.6)),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        minimumSize: const Size(0, 30),
+    return FilledButton.icon(
+      style: FilledButton.styleFrom(
+        backgroundColor: color,
+        foregroundColor: Colors.white,
+        disabledBackgroundColor: const Color(0xFFE2E8F0),
+        disabledForegroundColor: const Color(0xFF94A3B8),
+        elevation: onTap == null ? 0 : 2,
+        shadowColor: color.withValues(alpha: .35),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        minimumSize: const Size(0, 36),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        visualDensity: VisualDensity.compact,
+        visualDensity: const VisualDensity(horizontal: -1, vertical: -1),
       ),
       onPressed: onTap,
       icon: Icon(icon, size: 14),
-      label: Text(label, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800)),
+      label: Text(label, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900)),
     );
   }
 
@@ -1485,9 +1524,14 @@ class _WorkspaceMyTasksSectionState extends State<WorkspaceMyTasksSection> {
         actions.add(_actionButton('RESTART', const Color(0xFFB45309), Icons.replay_rounded,
             busy ? null : () => _runAction(row, 'restart')));
         break;
+      case 'REJECTED':
+        actions.add(_actionButton('RESTART', const Color(0xFFB45309), Icons.replay_rounded,
+            busy ? null : () => _runAction(row, 'restart')));
+        break;
       case 'IN REVIEW':
-        return const Text('Waiting for review',
-            style: TextStyle(fontSize: 11, color: Color(0xFF6D28D9), fontWeight: FontWeight.w700));
+        actions.add(const Text('Waiting for review',
+            style: TextStyle(fontSize: 11, color: Color(0xFF6D28D9), fontWeight: FontWeight.w700)));
+        break;
       case 'APPROVED':
         return const Row(children: [
           Icon(Icons.verified_rounded, size: 14, color: Color(0xFF15803D)),
@@ -1497,6 +1541,14 @@ class _WorkspaceMyTasksSectionState extends State<WorkspaceMyTasksSection> {
         ]);
       default:
         return Text(state, style: const TextStyle(fontSize: 11, color: _kMuted));
+    }
+    if (row['can_undo'] == true || row['can_undo'] == 1) {
+      actions.add(_actionButton('UNDO', const Color(0xFF475569), Icons.undo_rounded,
+          busy ? null : () => _runAction(row, 'undo')));
+    }
+    if (row['can_redo'] == true || row['can_redo'] == 1) {
+      actions.add(_actionButton('REDO', const Color(0xFF475569), Icons.redo_rounded,
+          busy ? null : () => _runAction(row, 'redo')));
     }
     // Row based Day Planner: each open row can be added on its own.
     actions.add(_plannerButton(row, busy));

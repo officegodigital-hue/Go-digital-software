@@ -634,6 +634,7 @@ router.get('/cards', async (req, res) => {
         role: 'Additional task',
         role_key: 'additional',
         is_additional: true,
+        is_owned_additional: true,
         handler_assigned: !!by,
         assigned_by: by?.name || 'Admin',
         assigned_by_role: by?.role || '',
@@ -796,7 +797,26 @@ router.get('/my-tasks', async (req, res) => {
     return res.status(400).json({ success: false, message: 'employee and client are required' });
   }
   try {
-    return res.json({ success: true, data: await buildMyTasks(employee, client, date) });
+    const data = await buildMyTasks(employee, client, date);
+    try {
+      const rows = data.flatMap((group) => group.rows || []);
+      const ids = rows.map((row) => Number(row.id)).filter(Number.isSafeInteger);
+      if (ids.length) {
+        const [history] = await db.query(
+          `SELECT tracking_item_id, MAX(CASE WHEN undone_at IS NULL THEN 1 ELSE 0 END) can_undo,
+                  MAX(CASE WHEN undone_at IS NOT NULL AND redone_at IS NULL THEN 1 ELSE 0 END) can_redo
+           FROM task_action_history WHERE tracking_item_id IN (?) GROUP BY tracking_item_id`, [ids]);
+        const flags = new Map(history.map((row) => [Number(row.tracking_item_id), row]));
+        for (const row of rows) {
+          const historyState = flags.get(Number(row.id));
+          row.can_undo = Number(historyState?.can_undo || 0) === 1;
+          row.can_redo = Number(historyState?.can_redo || 0) === 1;
+        }
+      }
+    } catch (historyError) {
+      if (historyError.code !== 'ER_NO_SUCH_TABLE') throw historyError;
+    }
+    return res.json({ success: true, data });
   } catch (err) {
     console.error('GET /workspace-tasks/my-tasks ERROR:', err.message);
     return res.status(500).json({ success: false, message: err.message });
@@ -1754,6 +1774,25 @@ router.get('/actionable', async (req, res) => {
       .filter(visible)
       .filter(({ raw, row }) => open.has(row.state) && !(row.state === 'IDLE' && Number(raw.awaiting_handoff) === 1))
       .map(taskItem);
+    // The history table is created lazily by the tracking-action route.  An
+    // absent table simply means no task has an undoable action yet.
+    try {
+      const ids = tasks.map((task) => Number(task.task_id)).filter(Number.isSafeInteger);
+      if (ids.length) {
+        const [history] = await db.query(
+          `SELECT tracking_item_id, MAX(CASE WHEN undone_at IS NULL THEN 1 ELSE 0 END) can_undo,
+                  MAX(CASE WHEN undone_at IS NOT NULL AND redone_at IS NULL THEN 1 ELSE 0 END) can_redo
+           FROM task_action_history WHERE tracking_item_id IN (?) GROUP BY tracking_item_id`, [ids]);
+        const byId = new Map(history.map((row) => [Number(row.tracking_item_id), row]));
+        for (const task of tasks) {
+          const state = byId.get(Number(task.task_id));
+          task.can_undo = Number(state?.can_undo || 0) === 1;
+          task.can_redo = Number(state?.can_redo || 0) === 1;
+        }
+      }
+    } catch (error) {
+      if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
+    }
     const sheets = (await employeeSheets(employee, client, { includeStartable: true }))
       .filter((s) => ['IDLE', 'IN PROGRESS', 'ON HOLD'].includes(s.status));
     const rank = (i) => (i.status === 'IN PROGRESS' ? 0 : ['ON HOLD', 'REWORK'].includes(i.status) ? 1 : 2);
@@ -3912,12 +3951,15 @@ async function taskMasterNames() {
   return [...COMMON_DELIVERABLES];
 }
 
-// The card an additional task joins = the client's CURRENT card:
-// nearest deadline today or later, otherwise the latest one (from Tasks Assign).
+// The card an additional task joins = the client's current cycle.  If Tasks
+// Assign has only an expired cycle, create the additional work in this month
+// instead of stranding it on the old card.
 function pickCardDate(dates) {
   const today = appDay();
   const list = [...new Set(dates.filter(Boolean))].sort();
-  return list.find((d) => d >= today) || list[list.length - 1] || '';
+  const currentMonth = today.slice(0, 7);
+  return list.find((d) => d >= today) ||
+    list.find((d) => d.startsWith(currentMonth)) || today;
 }
 
 /**
@@ -4258,6 +4300,40 @@ router.post('/additional-task/:listId/rows', async (req, res) => {
   } finally {
     connection.release();
   }
+});
+
+// Delete only an admin-created additional task that has not become completed
+// work.  The creator check prevents an employee from removing somebody else's
+// assignment, while preserving completed/review history instead of erasing it.
+router.delete('/additional-task/:listId', async (req, res) => {
+  const listId = Number(req.params.listId);
+  const employee = employeeFrom(req);
+  if (!Number.isSafeInteger(listId) || listId <= 0 || !employee) {
+    return res.status(400).json({ success: false, message: 'employee and a valid additional task are required' });
+  }
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const own = await ownAdditionalList(connection, listId, employee);
+    if (own.error) { await connection.rollback(); return res.status(own.error[0]).json({ success: false, message: own.error[1] }); }
+    const { list, rows } = own;
+    if (rows.some((row) => ['COMPLETED', 'REJECTED'].includes(upper(row.status)) || upper(row.review_status) === 'APPROVED')) {
+      await connection.rollback();
+      return res.status(409).json({ success: false, message: 'Completed or reviewed additional work is retained as history and cannot be deleted' });
+    }
+    const ids = rows.map((row) => row.id);
+    if (ids.length) {
+      await connection.query('DELETE FROM manager_review WHERE tracking_item_id IN (?)', [ids]);
+      await connection.query('DELETE FROM time_tracking_task_items WHERE id IN (?)', [ids]);
+    }
+    await connection.query('DELETE FROM task_list WHERE id=? AND additional_task_id IS NOT NULL', [listId]);
+    await connection.commit();
+    emit(req, { type: 'additional_task_deleted', employee, client: list.client_name });
+    return res.json({ success: true, message: 'Additional task deleted' });
+  } catch (err) {
+    try { await connection.rollback(); } catch (_) { /* ignore */ }
+    return res.status(500).json({ success: false, message: err.message });
+  } finally { connection.release(); }
 });
 
 // ═════════════════════════════════════════════════════════════════════════════

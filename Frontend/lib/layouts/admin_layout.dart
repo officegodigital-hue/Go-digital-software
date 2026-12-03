@@ -457,6 +457,11 @@ class _AdminLayoutState extends State<AdminLayout>
         'route': '/client-history',
       },
       {
+        'icon': Icons.business_center_rounded,
+        'title': 'BDOP Clients',
+        'route': '/bdop-clients',
+      },
+      {
         'icon': Icons.vpn_key_rounded,
         'title': 'Client Credentials',
         'route': '/client-credentials',

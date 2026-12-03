@@ -2926,18 +2926,25 @@ String _dayKey(String s) => s.length >= 10 ? s.substring(0, 10) : s;
 bool _chatIsGroup(dynamic value) =>
     value == true || value == 1 || value?.toString() == '1';
 
-/// One client = one card in the list. Opening it shows ONLY the current card
-/// (nearest submit date today or later) and the previous card (latest before
-/// today). Older cards are not shown.
+/// One client = one overview card.  Current is active work in this/next month;
+/// Previous is strictly the immediately preceding calendar month, never an
+/// arbitrary older assignment.
 class _ClientGroup {
   final String key;
   final String name;
   final _WorkspaceClient? previous;
   final _WorkspaceClient? current;
+  final _WorkspaceClient? historicalHead;
 
-  const _ClientGroup(this.key, this.name, this.previous, this.current);
+  const _ClientGroup(
+    this.key,
+    this.name,
+    this.previous,
+    this.current,
+    this.historicalHead,
+  );
 
-  _WorkspaceClient get head => current ?? previous!;
+  _WorkspaceClient get head => current ?? historicalHead ?? previous!;
 }
 
 /// The server puts additional work on the card of its own submit date. When
@@ -2978,6 +2985,7 @@ List<_WorkspaceClient> _splitSameDateCards(List<_WorkspaceClient> cards) {
 List<_WorkspaceClient> _attachAdditionalCards(List<_WorkspaceClient> cards) {
   final t = DateTime.now();
   final today = DateTime(t.year, t.month, t.day);
+  final currentMonth = DateTime(t.year, t.month);
   DateTime d(_WorkspaceClient c) => c.dueDate ?? DateTime(2100);
 
   final hosts = cards.where((c) => !c.additionalOnly).toList();
@@ -2993,7 +3001,15 @@ List<_WorkspaceClient> _attachAdditionalCards(List<_WorkspaceClient> cards) {
       standalone.add(extra);
       continue;
     }
-    final sameDay = mine
+    // Never attach current additional work to an expired normal card.  Leaving
+    // it standalone creates the visible current card; the expired cycle then
+    // becomes the Previous card in the client detail view.
+    final currentHosts = mine.where((h) => !d(h).isBefore(currentMonth)).toList();
+    if (currentHosts.isEmpty) {
+      standalone.add(extra);
+      continue;
+    }
+    final sameDay = currentHosts
         .where(
           (h) => _dayKey(h.submissionDate) == _dayKey(extra.submissionDate),
         )
@@ -3002,9 +3018,9 @@ List<_WorkspaceClient> _attachAdditionalCards(List<_WorkspaceClient> cards) {
     if (sameDay.isNotEmpty) {
       host = sameDay.first;
     } else {
-      mine.sort((a, b) => d(a).compareTo(d(b)));
-      final upcoming = mine.where((h) => !d(h).isBefore(today)).toList();
-      host = upcoming.isNotEmpty ? upcoming.first : mine.last;
+      currentHosts.sort((a, b) => d(a).compareTo(d(b)));
+      final upcoming = currentHosts.where((h) => !d(h).isBefore(today)).toList();
+      host = upcoming.isNotEmpty ? upcoming.first : currentHosts.first;
     }
     (attached[host] ??= []).add(extra);
   }
@@ -3374,7 +3390,8 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
           // "Additional Task" page permission.
           if (isAdditional &&
               !widget.showAdditionalTasks &&
-              t['handler_assigned'] != true) {
+              t['handler_assigned'] != true &&
+              t['is_owned_additional'] != true) {
             continue;
           }
           if (!isAdditional && !widget.showAssignedTasks) continue;
@@ -3510,15 +3527,17 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
         ),
       );
     }
-    final groups = _buildGroups(_clients);
+    final groups = _buildGroups(_clients, includeHistoricalOnly: _showOlder);
     final openGroup = widget.openGroup == null
         ? null
         : groups.where((g) => g.key == widget.openGroup).firstOrNull;
     if (openGroup != null) return _buildGroupView(openGroup);
 
     final groupsByName = {for (final group in groups) group.key: group};
-    final windowed = _windowed(groups.map((g) => g.head).toList());
-    final visible = _filtered(windowed);
+    // Always one card per client. Older Cards changes which cycle represents
+    // a historical-only client; it never repeats the client name.
+    final overviewCards = groups.map((group) => group.head).toList();
+    final visible = _filtered(overviewCards);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -3559,7 +3578,7 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
                     ),
                   ),
                 ),
-                SliverToBoxAdapter(child: _filterBar(windowed)),
+                SliverToBoxAdapter(child: _filterBar(overviewCards)),
                 if (visible.isEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
@@ -3609,7 +3628,7 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
                             final client = visible[index];
                             final key = _clientKey(client.name);
                             return _EmployeeCycleCard(
-                              key: ValueKey(key),
+                              key: ValueKey('$key:${client.submissionDate}'),
                               client: client,
                               hasCurrentCycle:
                                   groupsByName[key]?.current != null,
@@ -3628,13 +3647,14 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     );
   }
 
-  /// Per client, retain only current-month and next-month cycles. An old card
-  /// alone must never keep a client visible after its recurring assignment has
-  /// ended. Within that valid window, show the latest past date as Previous and
-  /// the nearest upcoming date as Current.
-  List<_ClientGroup> _buildGroups(List<_WorkspaceClient> cards) {
+  /// Default view keeps only this and next month's cycles.  The immediately
+  /// preceding real cycle is retained for the client-detail comparison.  With
+  /// Older Cards enabled, a client that only has historical work is included.
+  List<_ClientGroup> _buildGroups(
+    List<_WorkspaceClient> cards, {
+    bool includeHistoricalOnly = false,
+  }) {
     final t = DateTime.now();
-    final today = DateTime(t.year, t.month, t.day);
     final currentMonth = DateTime(t.year, t.month);
     final afterNextMonth = DateTime(t.year, t.month + 2);
     DateTime due(_WorkspaceClient c) => c.dueDate ?? DateTime(2100);
@@ -3644,23 +3664,31 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     }
     final out = <_ClientGroup>[];
     byClient.forEach((key, list) {
-      final validCycles = list.where((c) {
+      final ordered = [...list]..sort((a, b) => due(a).compareTo(due(b)));
+      final currentWindow = ordered.where((c) {
         final date = c.dueDate;
         return date != null &&
             !date.isBefore(currentMonth) &&
             date.isBefore(afterNextMonth);
-      }).toList()..sort((a, b) => due(a).compareTo(due(b)));
-      if (validCycles.isEmpty) return;
-      final upcoming = validCycles
-          .where((c) => !due(c).isBefore(today))
-          .toList();
-      final past = validCycles.where((c) => due(c).isBefore(today)).toList();
+      }).toList();
+      // Completed submissions leave Current. A future/current open cycle is
+      // the only one eligible to represent this client in the default view.
+      final activeCycles = currentWindow.where((c) => !c.isCompleted).toList();
+      final current = activeCycles.isEmpty ? null : activeCycles.first;
+      if (current == null && !includeHistoricalOnly) return;
+      final previousMonth = DateTime(currentMonth.year, currentMonth.month - 1);
+      final previous = ordered.where((c) {
+        final date = c.dueDate;
+        return date != null &&
+            date.year == previousMonth.year && date.month == previousMonth.month;
+      }).toList();
       out.add(
         _ClientGroup(
           key,
-          validCycles.first.name,
-          past.isEmpty ? null : past.last,
-          upcoming.isEmpty ? null : upcoming.first,
+          (current ?? ordered.last).name,
+          previous.isEmpty ? null : previous.last,
+          current,
+          ordered.last,
         ),
       );
     });
@@ -3785,19 +3813,6 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
         ),
       ],
     );
-  }
-
-  // Last 2 months (and anything upcoming). Older cards only while they still
-  // have open work — unless "Show older" is on.
-  List<_WorkspaceClient> _windowed(List<_WorkspaceClient> source) {
-    if (_showOlder) return source;
-    final now = DateTime.now();
-    final cutoff = DateTime(now.year, now.month - 2, now.day);
-    return source.where((c) {
-      final due = c.dueDate;
-      if (due == null || !due.isBefore(cutoff)) return true;
-      return c.hasOpenWork;
-    }).toList();
   }
 
   List<_WorkspaceClient> _filtered(List<_WorkspaceClient> source) {

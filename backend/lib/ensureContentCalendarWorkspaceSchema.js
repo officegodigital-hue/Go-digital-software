@@ -11,6 +11,7 @@ async function ensureContentCalendarWorkspaceSchema(db) {
       client_name VARCHAR(255) NOT NULL,
       s_no INT UNSIGNED NOT NULL DEFAULT 1,
       deliverable VARCHAR(255) NOT NULL,
+      assigned_task_type VARCHAR(255) NULL,
       hook_headline TEXT NULL,
       description LONGTEXT NULL,
       description_rich LONGTEXT NULL,
@@ -52,6 +53,7 @@ async function ensureContentCalendarWorkspaceSchema(db) {
   const [columns] = await db.query('SHOW COLUMNS FROM content_calendar');
   const existing = new Set(columns.map((column) => column.Field));
   const required = {
+    assigned_task_type: 'VARCHAR(255) NULL',
     notes: 'TEXT NULL',
     cc_status: "VARCHAR(20) NOT NULL DEFAULT 'IDLE'",
     cc_duration_secs: 'INT UNSIGNED NOT NULL DEFAULT 0',

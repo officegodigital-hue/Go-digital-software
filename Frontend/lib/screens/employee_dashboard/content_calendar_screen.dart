@@ -4179,6 +4179,16 @@ DataColumn _sheetColumn(
             ),
           ),
           SimpleDialogOption(
+            onPressed: canCorrect ? () => Navigator.pop(dialogContext, 'taskType') : null,
+            child: ListTile(
+              enabled: canCorrect,
+              leading: const Icon(Icons.category_outlined, color: _kPrimary),
+              title: const Text('Change assigned task type'),
+              subtitle: const Text('For example, change MG to Voice Over without creating another assignment.',
+                  style: TextStyle(fontSize: 11.5)),
+            ),
+          ),
+          SimpleDialogOption(
             onPressed: () => Navigator.pop(dialogContext, 'move'),
             child: const ListTile(
               leading: Icon(Icons.swap_horiz_rounded, color: _kPrimary),
@@ -4192,7 +4202,44 @@ DataColumn _sheetColumn(
     );
     if (!mounted) return;
     if (choice == 'content') await _handleCorrectContent(row);
+    if (choice == 'taskType') await _handleChangeTaskType(row);
     if (choice == 'move') await _handleReassign(row);
+  }
+
+  Future<void> _handleChangeTaskType(Map<String, dynamic> row) async {
+    final controller = TextEditingController(
+      text: _str(row['assigned_task_type']).isNotEmpty
+          ? _str(row['assigned_task_type'])
+          : _str(row['deliverable']),
+    );
+    final value = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Change assigned task type'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Task type', hintText: 'e.g. Voice Over', border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, controller.text.trim()), child: const Text('Save')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value == null || value.isEmpty) return;
+    final id = _asInt(row['id']);
+    setState(() => _busyRows.add(id));
+    try {
+      final res = await http.put(Uri.parse('$_baseUrl/tasks/content-calendar/edit-row/$id'),
+          headers: _headers, body: jsonEncode({'assigned_task_type': value}));
+      if (mounted) _showMessage(res.statusCode == 200 ? 'Assigned task changed to $value' : _errorFrom(res, 'Unable to change task type'));
+      if (res.statusCode == 200) await _reloadCurrentClient();
+    } finally {
+      if (mounted) setState(() => _busyRows.remove(id));
+    }
   }
 
   Future<void> _handleCorrectContent(Map<String, dynamic> row) async {

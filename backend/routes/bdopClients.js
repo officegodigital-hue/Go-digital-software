@@ -90,7 +90,16 @@ async function ensureSchema() {
 
 async function syncClients() { await ensureBdopSchema(); }
 const userName = (req) => req.user?.fullName || 'Employee';
-const isAdmin = (req) => Boolean(req.user?.isMainAdmin) || String(req.user?.role || '').toLowerCase() === 'admin';
+const isAdmin = (req) => Boolean(req.user?.isMainAdmin) ||
+  String(req.user?.role || '').toLowerCase() === 'admin' ||
+  String(req.user?.userType || req.user?.user_type || '').toLowerCase() === 'admin';
+// The BDOP screen is an administrative client-data workspace.  Routing and
+// sidebar visibility are useful UX, but this gate is the authority boundary
+// for direct API calls as well.
+router.use((req, res, next) => {
+  if (isAdmin(req)) return next();
+  return res.status(403).json({ success: false, message: 'Administrative BDOP access required.' });
+});
 async function audit(workflowId, req, action, details = {}) {
   await db.query('INSERT INTO bdop_client_audit (workflow_id,employee_id,action,details_json) VALUES (?,?,?,?)', [workflowId, req.user.id, action, JSON.stringify(details)]);
 }

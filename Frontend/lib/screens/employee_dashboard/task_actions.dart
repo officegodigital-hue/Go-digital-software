@@ -30,12 +30,19 @@ class TaskActions {
     // start/hold/complete must never fire the employee endpoints for them.
     if ('${item['kind'] ?? ''}'.toUpperCase() == 'TECH') return const [];
     final status = '${item['status'] ?? ''}'.toUpperCase();
-    return switch (status) {
+    final actions = <String>[
+      ...switch (status) {
       'IDLE' => ['start'],
       'IN PROGRESS' => ['hold', 'complete'],
       'ON HOLD' || 'REWORK' || 'REJECTED' => ['restart'],
       _ => const [],
-    };
+      },
+    ];
+    if ('${item['kind'] ?? ''}'.toUpperCase() != 'CONTENT_CALENDAR') {
+      if (item['can_undo'] == true || item['can_undo'] == 1) actions.add('undo');
+      if (item['can_redo'] == true || item['can_redo'] == 1) actions.add('redo');
+    }
+    return actions;
   }
 
   static Future<String?> _askReason(BuildContext context, String title, String hint) async {
@@ -273,6 +280,8 @@ class _TaskActionButtonsState extends State<TaskActionButtons> {
     'hold': ('HOLD', Icons.pause_rounded, Color(0xFFEA580C)),
     'complete': ('COMPLETE', Icons.check_rounded, Color(0xFF16A34A)),
     'restart': ('RESTART', Icons.replay_rounded, Color(0xFFB45309)),
+    'undo': ('UNDO', Icons.undo_rounded, Color(0xFF475569)),
+    'redo': ('REDO', Icons.redo_rounded, Color(0xFF475569)),
   };
 
   Future<void> _go(String action) async {

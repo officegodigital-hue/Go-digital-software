@@ -16,7 +16,10 @@ class _BdopClientsScreenState extends State<BdopClientsScreen> {
   @override void initState(){super.initState();load();_refreshTimer=Timer.periodic(const Duration(seconds:30),(_)=>load());}
   @override void dispose(){_refreshTimer?.cancel();super.dispose();}
   Future<void> load() async { if(mounted)setState(()=>loading=true); try { final r=await Future.wait([http.get(Uri.parse('${ApiConfig.baseUrl}/bdop-clients'),headers:headers),http.get(Uri.parse('${ApiConfig.baseUrl}/bdop-clients/dashboard'),headers:headers)]); if(r.any((x)=>x.statusCode!=200))throw Exception('Unable to load BDOP workspace'); final a=jsonDecode(r[0].body),b=jsonDecode(r[1].body); if(!mounted)return; setState((){clients=List<Map<String,dynamic>>.from(a['data']??[]);summary=Map<String,dynamic>.from(b['summary']??{});activity=List<Map<String,dynamic>>.from(b['activity']??[]);todayFollowups=List<Map<String,dynamic>>.from(b['followups']??[]);loading=false;}); }catch(e){if(mounted)setState((){error='$e';loading=false;});}}
-  int n(String k)=>(summary[k] as num?)?.toInt()??0;
+  // mysql2 can serialise aggregate values as strings (for example "30").
+  // Parse both JSON numbers and strings so the dashboard never throws during
+  // its first rebuild.
+  int n(String k)=>summary[k] is num ? (summary[k] as num).toInt() : int.tryParse('${summary[k]??0}')??0;
   bool sameDay(dynamic s){final d=DateTime.tryParse('$s')?.toLocal(),now=DateTime.now();return d!=null&&d.year==now.year&&d.month==now.month&&d.day==now.day;}
   List<Map<String,dynamic>> get shown=>clients.where((c){final s='${c['status']}';final ok=switch(tab){_Tab.available=>s=='AVAILABLE' && c['is_eligible'] != 0 && c['is_eligible'] != false,_Tab.mine=>c['claimed_by']!=null,_Tab.today=>sameDay(c['claimed_at']),_Tab.followups=>c['next_followup']!=null,_Tab.onboarding=>s=='ACCEPTED'||s=='ONBOARDED',_Tab.rejected=>s=='REJECTED'};return ok&&('${c['company_name']} ${c['contact_person']} ${c['industry']}'.toLowerCase().contains(query??''));}).toList();
   Future<void> post(String path,[Map<String,dynamic>? body]) async {final r=await http.post(Uri.parse('${ApiConfig.baseUrl}/bdop-clients/$path'),headers:headers,body:body==null?null:jsonEncode(body));final b=jsonDecode(r.body);if(r.statusCode>=300||b['success']!=true)throw Exception(b['message']??'Update failed');}
