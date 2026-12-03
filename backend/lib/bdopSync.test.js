@@ -30,7 +30,7 @@ function harness(pages, checkpoint = null) {
   return { pool, records, requests, fetchPage, checkpoint: () => saved };
 }
 const client = (id, status = 'ONBOARDED') => ({ bdopClientId: id, bdopBusinessId: '8000000000000001', businessName: 'Sample', status, isActive: status !== 'ARCHIVED', source: 'COMPANY', hasLoggedIn: true, hasPublicAudit: true, hasConnectedAccount: true, hasDownloadedReport: true, createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z' });
-const page = (data, nextCursor = null) => ({ ok: true, json: async () => ({ success: true, data, page: { limit: 100, nextCursor } }) });
+const page = (data, nextCursor = null) => ({ ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify({ success: true, data, page: { limit: 100, nextCursor } }) });
 const options = (h) => ({ pool: h.pool, fetchPage: h.fetchPage, baseUrl: 'https://bdop.example.test', token: 'test-only' });
 
 test('imports the full bearer snapshot using lossless client and business IDs', async () => {
@@ -70,7 +70,7 @@ test('invalid token and malformed JSON leave checkpoint untouched', async () => 
   const h = harness([{ ok: false, status: 401 }], checkpoint);
   await assert.rejects(syncBdopClients(options(h)), /401/);
   assert.equal(h.checkpoint(), checkpoint);
-  h.fetchPage = async () => ({ ok: true, json: async () => { throw new SyntaxError('invalid'); } });
+  h.fetchPage = async () => ({ ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => '<html>invalid</html>' });
   await assert.rejects(syncBdopClients(options(h)), /invalid JSON/);
   assert.equal(h.checkpoint(), checkpoint);
 });

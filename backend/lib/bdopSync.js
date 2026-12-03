@@ -80,17 +80,28 @@ async function syncBdopClients({ pool = db, fetchPage = globalThis.fetch, baseUr
       try { response = await fetchPage(url, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal }); }
       finally { clearTimeout(timeout); }
       if (!response.ok) throw new Error(`BDOP request failed (${response.status})`);
+      const contentType = response.headers.get('content-type') || 'no content type';
+      const responseText = await response.text();
       let body;
-      try { body = await response.json(); } catch (_) { throw new Error('BDOP returned invalid JSON'); }
+      try { body = JSON.parse(responseText); }
+      catch (_) { throw new Error(`BDOP returned invalid JSON (HTTP ${response.status}; ${contentType})`); }
       if (body?.success !== true || !Array.isArray(body.data)) throw new Error('BDOP response is malformed');
       const records = body.data.map((item) => {
         const id = requiredId(item.bdopClientId);
         const businessId = item.bdopBusinessId == null ? null : requiredId(String(item.bdopBusinessId));
+        // BDOP public-audit records can carry the sign-up contact as either a
+        // nested audit user or top-level audit-user fields.  Preserve those
+        // details for Task Manager employees when direct client fields are
+        // absent.
+        const auditUser = item.publicAuditUser || item.auditUser || item.audit_user || {};
+        const contactPerson = item.contactPerson || item.auditUserName || auditUser.fullName || auditUser.name || null;
+        const phone = item.phone || item.auditUserPhone || auditUser.phone || null;
+        const email = item.email || item.auditUserEmail || auditUser.email || null;
         const created = new Date(item.createdAt), updated = new Date(item.updatedAt);
         const stage = typeof item.clientStage === 'string' ? item.clientStage : null;
         const status = typeof item.status === 'string' ? item.status : stage;
         if (!item.businessName || !Number.isFinite(created.valueOf()) || !Number.isFinite(updated.valueOf()) || !status) throw new Error('BDOP client record is malformed');
-        return { ...item, id, businessId, status, stage, created, updated, active: status !== 'ARCHIVED' && item.isActive !== false };
+        return { ...item, id, businessId, contactPerson, phone, email, status, stage, created, updated, active: status !== 'ARCHIVED' && item.isActive !== false };
       });
       const conn = await pool.getConnection();
       try {

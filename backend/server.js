@@ -380,7 +380,7 @@ app.use('/api/clients', clientRoutes);
 app.use('/api/bdop-clients', bdopClientRoutes);
 // Incremental poll; the service skips safely until both integration variables are set.
 cron.schedule('*/10 * * * *', () => {
-  syncBdopClients().catch(() => console.error('BDOP client sync failed; will retry next poll.'));
+  syncBdopClients().catch((error) => console.error(`BDOP client sync failed; will retry next poll: ${error.message}`));
 });
 // HMAC events are enabled only when staging/production secrets are supplied.
 const deliverBdopOutbox = () => deliverBdopEvents({ baseUrl: process.env.BDOP_HMAC_BASE_URL, keyId: process.env.BDOP_HMAC_EVENT_KEY_ID, secret: process.env.BDOP_HMAC_EVENT_SECRET })
