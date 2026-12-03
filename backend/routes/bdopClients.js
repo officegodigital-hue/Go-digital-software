@@ -16,7 +16,13 @@ router.post('/sync', async (req, res) => {
     req.app.get('io')?.emit('bdop_client_updated', { type: 'synced' });
     return res.json(result);
   } catch (error) {
-    return res.status(502).json({ success: false, message: 'BDOP sync failed; existing records were retained.' });
+    const text = String(error.message || '');
+    const message = /\(401\)|\(403\)/.test(text) ? 'BDOP rejected the client-sync token.'
+      : /not configured/.test(text) ? 'BDOP client sync is not configured on this server.'
+        : /\(404\)/.test(text) ? 'BDOP client-sync endpoint was not found. Check BDOP_BASE_URL.'
+          : /timeout|abort/i.test(text) ? 'BDOP client sync timed out. Check the live BDOP URL and network access.'
+            : 'BDOP sync failed; existing records were retained.';
+    return res.status(502).json({ success: false, message });
   }
 });
 
@@ -88,7 +94,14 @@ async function ensureSchema() {
   return schemaReady;
 }
 
-async function syncClients() { await ensureBdopSchema(); }
+async function syncClients() {
+  await ensureBdopSchema();
+  // A page refresh should show newly completed BDOP audits immediately rather
+  // than waiting for the background poll. A failed/disabled integration never
+  // hides the previously synced TaskManager records.
+  try { await syncBdopClients(); }
+  catch (error) { console.warn('BDOP client refresh sync failed:', error.message); }
+}
 const userName = (req) => req.user?.fullName || 'Employee';
 const isAdmin = (req) => Boolean(req.user?.isMainAdmin) ||
   String(req.user?.role || '').toLowerCase() === 'admin' ||
@@ -134,7 +147,7 @@ router.get('/', async (req, res) => {
       COALESCE(cc.client_stage,c.client_stage) AS client_stage,
       c.visible_journey_badges,
       COALESCE(cc.lifecycle_status,c.bdop_status) AS bdop_lifecycle_status,
-      cc.client_stage,cc.lifecycle_status,cc.is_eligible,
+      cc.client_stage AS canonical_client_stage,cc.lifecycle_status,cc.is_eligible,
       u.full_name AS claimed_by_name,
       (SELECT MAX(a.created_at) FROM bdop_client_activities a WHERE a.workflow_id=w.id) AS last_contact,
       (SELECT MIN(f.followup_at) FROM bdop_client_followups f WHERE f.workflow_id=w.id AND f.completed_at IS NULL) AS next_followup
@@ -151,19 +164,25 @@ router.get('/dashboard', async (req, res) => {
   try {
     await ensureSchema(); await syncClients(); await ensureCanonicalSchema();
     const uid = req.user.id;
+    // The dashboard is a historical view as well as a live view.  Accept only
+    // an ISO calendar date so it can safely be used in every date-based query.
+    const selectedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''))
+      ? String(req.query.date)
+      : new Date().toISOString().slice(0, 10);
     const [rows] = await db.query(`SELECT
+      COUNT(*) total,
       SUM(w.status='AVAILABLE' AND (cc.id IS NULL OR cc.is_eligible=1)) available,
-      SUM(w.claimed_by=? OR EXISTS (SELECT 1 FROM bdop_client_delegated_access da WHERE da.workflow_id=w.id AND da.employee_id=? AND da.revoked_at IS NULL)) mine,
-      SUM(w.claimed_by=? AND DATE(w.claimed_at)=CURDATE()) today,
-      SUM(w.status='ONBOARDED') onboarded,
-      SUM(w.status IN ('ACCEPTED','ONBOARDED')) accepted,
-      SUM(w.status='REJECTED') rejected,
-      (SELECT COUNT(*) FROM bdop_client_followups f JOIN bdop_client_workflows fw ON fw.id=f.workflow_id LEFT JOIN bdop_source_clients fc ON fc.bdop_client_id=fw.bdop_client_id LEFT JOIN bdop_canonical_clients fcc ON fcc.id=fw.canonical_client_id WHERE COALESCE(fcc.is_active,fc.is_active)=1 AND f.completed_at IS NULL AND f.followup_at <= NOW() ${isAdmin(req) ? '' : 'AND fw.claimed_by=?'}) due
+      SUM((w.claimed_by=? OR EXISTS (SELECT 1 FROM bdop_client_delegated_access da WHERE da.workflow_id=w.id AND da.employee_id=? AND da.revoked_at IS NULL)) AND DATE(w.claimed_at)=?) mine,
+      SUM(w.claimed_by=? AND DATE(w.claimed_at)=?) today,
+      SUM(w.status='ONBOARDED' AND DATE(w.onboarded_at)=?) onboarded,
+      SUM(w.status IN ('ACCEPTED','ONBOARDED') AND DATE(COALESCE(w.accepted_at,w.onboarded_at))=?) accepted,
+      SUM(w.status='REJECTED' AND DATE(w.rejected_at)=?) rejected,
+      (SELECT COUNT(*) FROM bdop_client_followups f JOIN bdop_client_workflows fw ON fw.id=f.workflow_id LEFT JOIN bdop_source_clients fc ON fc.bdop_client_id=fw.bdop_client_id LEFT JOIN bdop_canonical_clients fcc ON fcc.id=fw.canonical_client_id WHERE COALESCE(fcc.is_active,fc.is_active)=1 AND f.completed_at IS NULL AND DATE(f.followup_at)=? ${isAdmin(req) ? '' : 'AND fw.claimed_by=?'}) due
       FROM bdop_client_workflows w LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id
-      WHERE (cc.id IS NOT NULL AND cc.is_active=1) OR (cc.id IS NULL AND c.is_active=1)`, isAdmin(req) ? [uid, uid, uid] : [uid, uid, uid, uid]);
-    const [activity] = await db.query(`SELECT a.action,a.created_at,COALESCE(cc.business_name,c.business_name) AS company_name FROM bdop_client_audit a JOIN bdop_client_workflows w ON w.id=a.workflow_id LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id ${isAdmin(req) ? '' : 'WHERE a.employee_id=?'} ORDER BY a.created_at DESC LIMIT 5`, isAdmin(req) ? [] : [uid]);
-    const [followups] = await db.query(`SELECT f.*,COALESCE(cc.business_name,c.business_name) AS company_name FROM bdop_client_followups f JOIN bdop_client_workflows w ON w.id=f.workflow_id LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id WHERE COALESCE(cc.is_active,c.is_active)=1 AND f.completed_at IS NULL ${isAdmin(req) ? '' : 'AND w.claimed_by=?'} AND DATE(f.followup_at)=CURDATE() ORDER BY f.followup_at ASC LIMIT 6`, isAdmin(req) ? [] : [uid]);
-    res.json({ success: true, summary: rows[0] || {}, activity, followups });
+      WHERE (cc.id IS NOT NULL AND cc.is_active=1) OR (cc.id IS NULL AND c.is_active=1)`, isAdmin(req) ? [uid, uid, selectedDate, uid, selectedDate, selectedDate, selectedDate, selectedDate, selectedDate] : [uid, uid, selectedDate, uid, selectedDate, selectedDate, selectedDate, selectedDate, selectedDate, uid]);
+    const [activity] = await db.query(`SELECT a.action,a.created_at,COALESCE(cc.business_name,c.business_name) AS company_name FROM bdop_client_audit a JOIN bdop_client_workflows w ON w.id=a.workflow_id LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id WHERE ${isAdmin(req) ? '' : 'a.employee_id=? AND '}DATE(a.created_at)=? ORDER BY a.created_at DESC LIMIT 5`, isAdmin(req) ? [selectedDate] : [uid, selectedDate]);
+    const [followups] = await db.query(`SELECT f.*,COALESCE(cc.business_name,c.business_name) AS company_name FROM bdop_client_followups f JOIN bdop_client_workflows w ON w.id=f.workflow_id LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id WHERE COALESCE(cc.is_active,c.is_active)=1 AND f.completed_at IS NULL ${isAdmin(req) ? '' : 'AND w.claimed_by=?'} AND DATE(f.followup_at)=? ORDER BY f.followup_at ASC LIMIT 6`, isAdmin(req) ? [selectedDate] : [uid, selectedDate]);
+    res.json({ success: true, selectedDate, summary: rows[0] || {}, activity, followups });
   } catch (error) { res.status(500).json({ success: false, message: error.message }); }
 });
 
@@ -239,6 +258,7 @@ router.post('/:id/claim', async (req, res) => {
         if (updated.affectedRows !== 1) { const e=new Error('Client was claimed by another employee'); e.status=409; throw e; }
         await tx.query('INSERT INTO bdop_claim_history (workflow_id,old_employee_id,new_employee_id,actor_id,action) VALUES (?,NULL,?,?,?)', [row.id,req.user.id,req.user.id,'CLAIMED']);
         await tx.query('INSERT INTO bdop_client_audit (workflow_id,employee_id,action,details_json) VALUES (?,?,?,?)', [row.id,req.user.id,'CLAIMED',JSON.stringify({by:userName(req)})]);
+        await tx.query("INSERT INTO bdop_client_followups (workflow_id,created_by,followup_at,followup_type,followup_reason,discussion_notes) VALUES (?,?,NOW(),?,?,?)", [row.id,req.user.id,'Initial contact','Client claimed','Contact the client and record the outcome.']);
         return {eventType:'client.claimed',assigneeId:req.user.id,details:{assigneeDisplayName:userName(req)}};
       });
       req.app.get('io')?.emit('bdop_client_updated',{workflowId:req.params.id,type:'claimed'});
@@ -249,6 +269,7 @@ router.post('/:id/claim', async (req, res) => {
     if (!row || !row.is_active || row.status !== 'AVAILABLE' || row.claimed_by) { await conn.rollback(); return res.status(409).json({success:false,message:'This client has already been claimed or is no longer available.'}); }
     await conn.query("UPDATE bdop_client_workflows SET claimed_by=?,claimed_at=NOW(),status='CLAIMED' WHERE id=?", [req.user.id,row.id]);
     await conn.query('INSERT INTO bdop_client_audit (workflow_id,employee_id,action,details_json) VALUES (?,?,?,?)', [row.id,req.user.id,'CLAIMED',JSON.stringify({ by:userName(req) })]);
+    await conn.query("INSERT INTO bdop_client_followups (workflow_id,created_by,followup_at,followup_type,followup_reason,discussion_notes) VALUES (?,?,NOW(),?,?,?)", [row.id,req.user.id,'Initial contact','Client claimed','Contact the client and record the outcome.']);
     await conn.commit(); const eventId=await queueBdopEvent({workflowId:row.id,actorId:req.user.id,eventType:'client.claimed',bdopBusinessId:row.bdop_business_id,employeeId:req.user.id,details:{assigneeDisplayName:userName(req)}}); req.app.get('io')?.emit('bdop_client_updated',{workflowId:row.id,type:'claimed'}); res.json({success:true,message:'Client claimed successfully.',eventId});
   } catch (error) { if(conn) await conn.rollback(); res.status(error.status||500).json({success:false,message:error.message}); } finally { conn?.release(); }
 });
