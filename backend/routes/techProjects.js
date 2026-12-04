@@ -35,7 +35,10 @@ const PROJECT_STATUSES = ['PLANNING', 'ACTIVE', 'ON HOLD', 'COMPLETED'];
 const norm = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 const str = (v) => String(v ?? '').trim();
 const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
-const PROJECT_CREATOR_ROLES = new Set(['software developer', 'security consultant']);
+// A project is a managed delivery container. Admin and appointed project
+// in-charges operate it; regular employees never create client projects from
+// their personal Tech Workspace.
+const PERSONAL_WORK_ROLES = new Set(['software developer', 'security consultant']);
 
 // ── schema ───────────────────────────────────────────────────────────────────
 let schemaReady = null;
@@ -73,6 +76,16 @@ function ensureSchema() {
         UNIQUE KEY uq_project_member (project_id, employee_id),
         KEY idx_member_name (employee_name)
       )`);
+      // Older installations can have the member table without its assignment
+      // timestamp. The developer dashboard uses it for "New projects".
+      const [memberAddedAt] = await db.query(
+        "SHOW COLUMNS FROM tech_project_members LIKE 'added_at'",
+      );
+      if (!memberAddedAt.length) {
+        await db.query(
+          'ALTER TABLE tech_project_members ADD COLUMN added_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP',
+        );
+      }
       await db.query(`CREATE TABLE IF NOT EXISTS tech_tasks (
         id INT AUTO_INCREMENT PRIMARY KEY,
         project_id INT NOT NULL,
@@ -140,9 +153,13 @@ router.use(async (req, res, next) => {
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 const emit = (req, payload) => {
+  // Tech task time and decisions are part of the shared performance model.
+  // Invalidate it before the socket event asks dashboards to refresh.
+  try { require('./workspaceTasks').invalidatePerformanceCache?.(); } catch (_) { /* optional while booting */ }
   const io = req.app.get('io');
   io?.emit('tech_updated', payload);
   io?.emit('task_updated', { type: 'TECH', ...payload });
+  io?.emit('performance_updated', { type: 'TECH', ...payload });
 };
 
 function actor(req) {
@@ -163,8 +180,21 @@ async function isAdmin(req, name) {
 }
 
 async function canCreateProjects(req, name) {
-  if (await isAdmin(req, name)) return true;
-  return PROJECT_CREATOR_ROLES.has(norm(req.user?.role));
+  return (await isAdmin(req, name)) || (await isProjectIncharge(req, name));
+}
+
+// An appointed in-charge has the same Tech Workspace controls as Admin. The
+// membership row is the explicit, auditable source of that permission.
+async function isProjectIncharge(req, name) {
+  if (!name) return false;
+  const [rows] = await db.query(
+    `SELECT id FROM tech_project_members
+     WHERE LOWER(TRIM(employee_name)) = LOWER(TRIM(?))
+       AND is_incharge = 1
+     LIMIT 1`,
+    [name],
+  ).catch(() => [[]]);
+  return rows.length > 0;
 }
 
 async function accessFor(req, projectId) {
@@ -181,6 +211,7 @@ async function accessFor(req, projectId) {
 const PROJECT_SQL = `SELECT id, name, client_name, description, project_type,
   DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date,
   DATE_FORMAT(target_date, '%Y-%m-%d') AS target_date,
+  DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
   status, incharge_id, incharge_name, created_by FROM tech_projects`;
 
 const TASK_SQL = `SELECT t.id, t.project_id, p.name AS project_name, p.incharge_name,
@@ -291,9 +322,9 @@ async function shapeTasks(rows, acc) {
   return rows.map((r) => {
     const s = byTask.get(Number(r.id));
     const mine = norm(r.assigned_to_name) === norm(acc.me);
-    const assigneeIsIncharge = norm(r.assigned_to_name) === norm(r.incharge_name);
-    const canReview = r.status === 'IN REVIEW' && !mine &&
-      (acc.admin || (acc.incharge && !assigneeIsIncharge));
+    // Admin and the project in-charge share the full approval queue. This
+    // includes tasks assigned to either approver as well as all team tasks.
+    const canReview = r.status === 'IN REVIEW' && (acc.admin || acc.incharge);
     return {
       ...r,
       secs: Number(s?.secs) || 0,
@@ -354,7 +385,8 @@ async function shapeProjects(projects) {
   const ids = projects.map((p) => p.id);
   const [[members], [working], [recorded]] = await Promise.all([
     db.query(
-      `SELECT project_id, employee_id, employee_name, role_label, is_incharge
+      `SELECT project_id, employee_id, employee_name, role_label, is_incharge,
+              DATE_FORMAT(added_at, '%Y-%m-%dT%H:%i:%s') AS added_at
        FROM tech_project_members WHERE project_id IN (?) ORDER BY is_incharge DESC, employee_name`,
       [ids],
     ),
@@ -390,6 +422,7 @@ async function shapeProjects(projects) {
           employee_name: m.employee_name,
           role_label: m.role_label || '',
           is_incharge: Number(m.is_incharge) === 1,
+          added_at: m.added_at || null,
           working: workingSet.has(`${p.id}|${norm(m.employee_name)}`),
         })),
       counts: c,
@@ -416,8 +449,9 @@ async function needProject(req, res, id) {
 // ── people (team picker) ─────────────────────────────────────────────────────
 router.get('/people', async (req, res) => {
   try {
-    if (!(await canCreateProjects(req, actor(req)))) {
-      return res.status(403).json({ success: false, message: 'You do not have permission to create projects' });
+    const me = actor(req);
+    if (!(await isAdmin(req, me)) && !(await isProjectIncharge(req, me))) {
+      return res.status(403).json({ success: false, message: 'Only an admin or project in-charge can manage a team' });
     }
     const [rows] = await db.query(
       `SELECT id, full_name, role FROM employee_users
@@ -455,7 +489,7 @@ router.get('/projects', async (req, res) => {
       success: true,
       admin,
       can_create_projects: await canCreateProjects(req, me),
-      can_quick_work: PROJECT_CREATOR_ROLES.has(norm(req.user?.role)),
+      can_quick_work: PERSONAL_WORK_ROLES.has(norm(req.user?.role)),
       data: await shapeProjects(rows),
     });
   } catch (err) {
@@ -521,7 +555,7 @@ router.post('/projects', async (req, res) => {
   const me = actor(req);
   try {
     if (!(await canCreateProjects(req, me))) {
-      return res.status(403).json({ success: false, message: 'Only admin, Software Developers, or Security Consultants can create projects' });
+      return res.status(403).json({ success: false, message: 'Only an admin or appointed project in-charge can create a project' });
     }
     const p = projectBody(req);
     if (!p.name) return res.status(400).json({ success: false, message: 'Enter the project name' });
@@ -544,26 +578,26 @@ router.post('/projects', async (req, res) => {
   }
 });
 
-// Employee-only quick entries from Tech Workspace. They create a project where
-// the creator is the sole member and in-charge, then the app opens it so the
-// employee can add and start their daily work immediately.
+// Employee-only personal work. This is intentionally not a client project and
+// it cannot be used to create a second meeting workflow; meetings belong to
+// Chat and appear in the assigned project workspace.
 router.post('/quick-work', async (req, res) => {
   const me = actor(req);
   try {
-    if (!PROJECT_CREATOR_ROLES.has(norm(req.user?.role))) {
+    if (!PERSONAL_WORK_ROLES.has(norm(req.user?.role))) {
       return res.status(403).json({ success: false, message: 'Only Software Developers and Security Consultants can add quick work' });
     }
     const type = str(req.body?.type).toUpperCase();
     const workName = str(req.body?.name).slice(0, 255);
     const details = str(req.body?.details);
     const date = str(req.body?.date);
-    if (!['MEETING', 'ADDITIONAL_WORK'].includes(type)) {
-      return res.status(400).json({ success: false, message: 'Choose Meeting or Additional Work' });
+    if (type !== 'ADDITIONAL_WORK') {
+      return res.status(400).json({ success: false, message: 'Use Chat to schedule meetings. Only Additional Work can be added here.' });
     }
-    if (!workName) return res.status(400).json({ success: false, message: type === 'MEETING' ? 'Enter the client name' : 'Enter the work name' });
+    if (!workName) return res.status(400).json({ success: false, message: 'Enter the work name' });
     if (!isDay(date)) return res.status(400).json({ success: false, message: 'Choose a date' });
 
-    const label = type === 'MEETING' ? 'Meeting' : 'Additional work';
+    const label = 'Additional work';
     const [[existing]] = await db.query(
       `SELECT p.id FROM tech_projects p JOIN tech_project_members m ON m.project_id = p.id
        WHERE p.project_type = ? AND m.employee_id = ? AND LOWER(TRIM(p.created_by)) = LOWER(TRIM(?))
@@ -599,7 +633,11 @@ router.put('/projects/:id', async (req, res) => {
   const me = actor(req);
   const id = Number(req.params.id);
   try {
-    if (!(await isAdmin(req, me))) return res.status(403).json({ success: false, message: 'Only admin can edit projects' });
+    const ctx = await needProject(req, res, id);
+    if (!ctx) return undefined;
+    if (!(ctx.acc.admin || ctx.acc.incharge)) {
+      return res.status(403).json({ success: false, message: 'Only the project in-charge or admin can edit this project' });
+    }
     const p = projectBody(req);
     if (!p.name) return res.status(400).json({ success: false, message: 'Enter the project name' });
     if (!p.members.length) return res.status(400).json({ success: false, message: 'Add at least one team member' });
@@ -898,13 +936,11 @@ router.post('/tasks/:id/review', async (req, res) => {
     const task = await loadTask(Number(req.params.id));
     if (!task) return res.status(404).json({ success: false, message: 'Task not found' });
     const acc = await accessFor(req, task.project_id);
-    const mine = norm(task.assigned_to_name) === norm(acc.me);
-    const assigneeIsIncharge = norm(task.assigned_to_name) === norm(task.incharge_name);
-    const allowed = !mine && (acc.admin || (acc.incharge && !assigneeIsIncharge));
+    // Both approved project roles can decide every task in their project:
+    // Admin work, in-charge work, and team-member work.
+    const allowed = acc.admin || acc.incharge;
     if (!allowed) {
-      return res.status(403).json({ success: false, message: assigneeIsIncharge
-        ? 'The in-charge’s own work is reviewed by the admin'
-        : 'Only the project in-charge or admin can review this task' });
+      return res.status(403).json({ success: false, message: 'Only the project in-charge or admin can review this task' });
     }
     if (task.status !== 'IN REVIEW') return res.status(409).json({ success: false, message: 'This task is not waiting for review' });
 

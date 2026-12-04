@@ -483,6 +483,11 @@ class _AdminLayoutState extends State<AdminLayout>
         'route': '/invoice',
       },
       {
+        'icon': Icons.payments_outlined,
+        'title': 'Software Payments',
+        'route': '/software-invoices',
+      },
+      {
         'icon': Icons.assignment_outlined,
         'title': 'Tasks Assign',
         'route': '/tasks',
@@ -915,6 +920,20 @@ class _AdminLayoutState extends State<AdminLayout>
                                     ),
                                   if (!isDesktop)
                                     SizedBox(width: isSmallMobile ? 4 : 12),
+
+                                  if (Navigator.of(context).canPop()) ...[
+                                    IconButton(
+                                      tooltip: 'Back',
+                                      icon: const Icon(
+                                        Icons.arrow_back_rounded,
+                                        color: Color(0xFF0757D5),
+                                      ),
+                                      onPressed: () => Navigator.of(context).maybePop(),
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(),
+                                    ),
+                                    SizedBox(width: isSmallMobile ? 8 : 12),
+                                  ],
 
                                   Expanded(
                                     child: ConstrainedBox(

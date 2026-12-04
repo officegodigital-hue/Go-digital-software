@@ -221,6 +221,7 @@ const { deliverBdopEvents } = require('./lib/bdopOutbox');
 const credentialRoutes = require('./routes/credentials'); 
 const packageRoutes    = require('./routes/packages');   
 const quotationRoutes  = require('./routes/quotations');
+const softwarePaymentRoutes = require('./routes/softwarePayments');
 const invoiceRoutes    = require('./routes/invoices');
 const invoiceAssignmentRoutes = require('./routes/invoiceAssignments');
 const taskRoutes       = require('./routes/tasks');  
@@ -317,7 +318,7 @@ app.set('io', io);
 const { runReminders } = require('./jobs/attendance-chat');
 cron.schedule('* * * * *', () => runReminders(io));
 
-// Meeting tracking: close organizer-started sessions at their scheduled end.
+// Meeting tracking: keep organizer-started sessions running until the organizer ends them.
 const { runMeetingScheduler } = require('./jobs/meeting-scheduler');
 cron.schedule('*/5 * * * * *', () => runMeetingScheduler(io));
 runMeetingScheduler(io);
@@ -405,6 +406,7 @@ app.use(
 );
 app.use('/api/packages', packageRoutes);
 app.use('/api/quotations', quotationRoutes);
+app.use('/api/software-payments', softwarePaymentRoutes);
 app.use('/api/invoices', invoiceAssignmentRoutes);
 app.use('/api/invoices', invoiceRoutes); 
 app.use('/api/tasks', taskRoutes);

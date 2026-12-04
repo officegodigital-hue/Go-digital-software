@@ -325,11 +325,9 @@ function shapeRows(rows) {
       description_rich: r.description_rich || '',
       task_description: r.task_description || '',
       comment: r.comment || '',
-      // No task duration (additional / handler rows): finished = Achieved.
-      performance: (!r.performance || r.performance === 'N/A') && !r.task_timing_id &&
-        ['IN REVIEW', 'APPROVED'].includes(state)
-        ? 'Achieved'
-        : r.performance || 'N/A',
+      // Completion/approval and recorded work time earn points for additional
+      // work. A Before In/Achieved/Delay Out label requires a real estimate.
+      performance: r.performance || 'N/A',
       status: upper(r.status || 'IDLE'),
       review_status: upper(r.review_status),
       state,
@@ -462,7 +460,14 @@ function markAdditional(card, by) {
   if (!card.additional_by.includes(label)) card.additional_by.push(label);
 }
 
-const emit = (req, payload) => req.app.get('io')?.emit('task_updated', payload);
+// Every task mutation changes performance. Drop the short-lived read cache and
+// notify every performance/dashboard view at the same time as the task view.
+const emit = (req, payload) => {
+  invalidatePerformanceCache();
+  const io = req.app.get('io');
+  io?.emit('task_updated', payload);
+  io?.emit('performance_updated', payload);
+};
 
 // Monthly "maintain day" (e.g. '12') from a task_assignments.maintenance_date
 // that may be "12", "12/11/2026" or a real date.
@@ -2996,6 +3001,10 @@ const PERF_CACHE_MS = 20000;
 const perfCache = new Map();
 const pendingPerformance = new Map();
 
+function invalidatePerformanceCache() {
+  perfCache.clear();
+}
+
 const SCORE_WEIGHTS = [
   { key: 'completion', label: 'Task completion', weight: 35 },
   { key: 'productivity', label: 'Productive time', weight: 20 },
@@ -3008,6 +3017,7 @@ const SCORE_WEIGHTS = [
 const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
 function fmtSecs(secs) {
   const s = Math.max(0, Math.round(Number(secs) || 0));
+  if (s > 0 && s < 60) return '<1m';
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   if (h && m) return `${h}h ${m}m`;
@@ -3207,7 +3217,9 @@ async function queryPerformance(range) {
 
     const completedAt = raw.complete_time ? new Date(raw.complete_time) : null;
     acc(u).tasks.push({
-      kind: 'TASK',
+      // Additional work is scored as real assigned work too, but is kept as a
+      // separate source in the employee/admin performance detail.
+      kind: Number(raw.tl_additional) > 0 ? 'ADDITIONAL_TASK' : 'TASK',
       id: raw.id,
       client: raw.client_name,
       deliverable: raw.deliverables,
@@ -3447,6 +3459,7 @@ function timingToMinutes(timing) {
 
 const WORK_SOURCE = {
   TASK: 'Employee Workspace',
+  ADDITIONAL_TASK: 'Additional assigned work',
   TECH: 'Tech Workspace',
   CONTENT_CALENDAR: 'Content Calendar',
   INVOICE: 'Invoices',
@@ -3458,7 +3471,6 @@ const ADMIN_WORK_PAGES = ['/invoice', '/quotations', '/client-history'];
 
 function summarise({ user, tasks, planner, attendance, adminPages }, range, now) {
   const { days, today, from, to, toDay } = range;
-  const workDays = days.filter((day) => attendance.get(day)?.workedSecs != null || planner.has(day));
   const dueCutoff = toDay < today ? toDay : today;
   const counts = { completed: 0, processing: 0, onHold: 0, pending: 0, rejected: 0 };
   let onTime = 0;
@@ -3511,7 +3523,11 @@ function summarise({ user, tasks, planner, attendance, adminPages }, range, now)
         completedTimedSecs += actual;
       }
       durationRating = upper(t.storedTiming);
-      if (!Object.hasOwn(timingCounts, durationRating) && t.expectedMinutes > 0 && actual > 0) {
+      // A completed, estimated task without recorded work time must not get
+      // free timing credit. It is shown as Delay Out and loses timing points.
+      if (t.expectedMinutes > 0 && actual <= 0) {
+        durationRating = 'DELAY OUT';
+      } else if (!Object.hasOwn(timingCounts, durationRating) && t.expectedMinutes > 0) {
         const minutes = Math.floor(actual / 60);
         durationRating = minutes < t.expectedMinutes ? 'BEFORE IN' : minutes === t.expectedMinutes ? 'ACHIEVED' : 'DELAY OUT';
       }
@@ -3574,6 +3590,16 @@ function summarise({ user, tasks, planner, attendance, adminPages }, range, now)
     }
   }
 
+  // A Day Planner is required on every day the employee attended, submitted a
+  // plan, worked a task, completed a task, or had an assigned work deadline.
+  // This closes the old loophole where work could score 100% with no planner.
+  const workDays = days.filter((day) => {
+    const activity = perDay.get(day);
+    const taskActivity = Boolean(activity && (activity.worked.length || activity.started || activity.completed));
+    const assignedForDay = tasks.some((task) => task.due === day && !ADMIN_WORK.has(task.kind));
+    return attendance.get(day)?.workedSecs != null || planner.has(day) || taskActivity || assignedForDay;
+  });
+
   // Day Planner
   let morning = 0;
   let evening = 0;
@@ -3606,11 +3632,22 @@ function summarise({ user, tasks, planner, attendance, adminPages }, range, now)
   const onlyUntimedAdminWork = ADMIN_WORK_PAGES.some((page) => adminPages.has(page)) &&
     tasks.every((t) => ADMIN_WORK.has(t.kind));
   const missingSessionHistory = tasks.some((task) => task.missingSessionHistory);
+  const hasTrackedWorkRequirement = tasks.some((task) => !ADMIN_WORK.has(task.kind));
   if (onlyUntimedAdminWork && !planner.size) expectedPlannerDays = 0;
 
   const values = {
     completion: delivered + overdue ? pct(delivered, delivered + overdue) : null,
-    productivity: availableSecs > 0 && !onlyUntimedAdminWork && !missingSessionHistory ? productivityPct : null,
+    // If work was assigned/completed but the productive timer is still 0,
+    // retain this factor as 0. Previously it was omitted and could produce a
+    // 100% score with zero recorded work.
+    // Attendance is the denominator for a productivity percentage. Do not
+    // call a real Workspace / Tech session "0% productive" merely because
+    // the employee was not checked in. The UI shows an attendance-needed
+    // marker instead. A task with no timer data still remains a genuine 0.
+    productivity: onlyUntimedAdminWork ? null
+      : availableSecs > 0 ? productivityPct
+        : workedSecs > 0 ? null
+          : hasTrackedWorkRequirement ? 0 : null,
     onTime: completedWithDue ? pct(early + onTime, completedWithDue) : null,
     taskTiming: ratedTasks ? pct(timingCounts['BEFORE IN'] + timingCounts.ACHIEVED, ratedTasks) : null,
     approval: reviewed ? pct(review.approved, reviewed) : null,
@@ -3768,8 +3805,14 @@ function overviewRow(p) {
     onHoldPct: p.summary.onHoldPct,
     pendingPct: p.summary.pendingPct,
     rejectedPct: p.summary.rejectedPct,
-    workingSecs: p.workingHours.availableSecs,
-    workingHours: p.workingHours.available,
+    // Dashboard cards call this "Worked"; it must be the actual timer
+    // duration from Employee Workspace and Tech Workspace, not attendance.
+    workingSecs: p.workingHours.totalSecs,
+    workingHours: p.workingHours.total,
+    workspaceSecs: p.workingHours.totalSecs,
+    workspaceHours: p.workingHours.total,
+    attendanceSecs: p.workingHours.availableSecs,
+    attendanceHours: p.workingHours.available,
     trackedSecs: p.workingHours.totalSecs,
     productivityPct: p.workingHours.productivityPct,
     onTimePct: p.workingHours.efficiencyPct,
@@ -3891,6 +3934,8 @@ performance.get('/me', async (req, res) => {
       data: {
         performance: person?.performance || { score: 0, grade: 'No Activity', parts: [] },
         workingHours: person?.workingHours || {},
+        dayPlanner: person?.dayPlanner || {},
+        summary: person?.summary || {},
         attendance: person?.attendance || [],
         sources: person?.sources || [],
         comparison,
@@ -4626,3 +4671,4 @@ router.get('/content-calendar/task-master', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.invalidatePerformanceCache = invalidatePerformanceCache;

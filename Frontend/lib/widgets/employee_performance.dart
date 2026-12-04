@@ -3,9 +3,11 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import '../services/api_config.dart';
 import '../services/authenticated_http.dart' as http;
+import '../services/socket_auth.dart';
 
 class EmployeePerformanceButton extends StatefulWidget {
   final bool onDarkBackground;
@@ -20,17 +22,40 @@ class EmployeePerformanceButton extends StatefulWidget {
 class _EmployeePerformanceButtonState extends State<EmployeePerformanceButton> {
   Map<String, dynamic>? _data;
   Timer? _refresh;
+  Timer? _socketDebounce;
+  io.Socket? _socket;
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
     _refresh = Timer.periodic(const Duration(minutes: 1), (_) => _load());
+    _socket = io.io(
+      ApiConfig.socketUrl,
+      io.OptionBuilder()
+          .setAuthFn(authenticateSocket)
+          .setTransports(['websocket'])
+          .enableForceNew()
+          .disableAutoConnect()
+          .build(),
+    )..connect();
+    _socket!
+      ..on('performance_updated', (_) => _scheduleRealtimeLoad())
+      ..on('task_updated', (_) => _scheduleRealtimeLoad());
+  }
+
+  void _scheduleRealtimeLoad() {
+    _socketDebounce?.cancel();
+    _socketDebounce = Timer(const Duration(milliseconds: 450), () {
+      if (mounted) unawaited(_load());
+    });
   }
 
   @override
   void dispose() {
     _refresh?.cancel();
+    _socketDebounce?.cancel();
+    _socket?.dispose();
     super.dispose();
   }
 
@@ -247,6 +272,8 @@ class PerformanceWorkDetails extends StatelessWidget {
     final attendance = _maps(data['attendance']);
     final sources = _maps(data['sources']);
     final hours = _map(data['workingHours']);
+    final planner = _map(data['dayPlanner']);
+    final summary = _map(data['summary']);
     final theme = Theme.of(context).textTheme;
     String time(Object? value) {
       final date = DateTime.tryParse('${value ?? ''}');
@@ -305,6 +332,15 @@ class PerformanceWorkDetails extends StatelessWidget {
               '${_number(source['trackedSecs']) > 0 ? ' · ${source['tracked']} recorded' : ''}',
             ),
         ],
+        const SizedBox(height: 12),
+        Text('What changes your score', style: theme.titleSmall),
+        Text(
+          'Day Planner: ${_number(planner['submittedDays'])} of '
+          '${_number(planner['workingDays'])} work days submitted · '
+          'Before In ${_number(summary['beforeIn'])} · '
+          'Achieved ${_number(summary['achieved'])} · '
+          'Delay Out ${_number(summary['delayOut'])}',
+        ),
       ],
     );
   }

@@ -35,6 +35,8 @@ import 'package:godigital_portal/screens/admin_dashboard/quotations.dart';
 import 'package:godigital_portal/screens/admin_dashboard/create_quotation_screen.dart';
 import 'package:godigital_portal/screens/admin_dashboard/invoice_admin_screen.dart';
 import 'package:godigital_portal/screens/admin_dashboard/add_invoice_screen.dart';
+import 'package:godigital_portal/screens/admin_dashboard/software_invoice_screen.dart';
+import 'package:godigital_portal/screens/admin_dashboard/software_payments_hub.dart';
 import 'package:godigital_portal/screens/admin_dashboard/tasks_assign_screen.dart';
 import 'package:godigital_portal/screens/admin_dashboard/employee_status_screen.dart';
 import 'package:godigital_portal/screens/notifications_screen.dart';
@@ -54,6 +56,7 @@ import 'package:godigital_portal/screens/employee_dashboard/tech_workspace.dart'
 
 import 'package:godigital_portal/report/clients_full_report_screen.dart';
 import 'package:godigital_portal/report/report_home_screen.dart';
+
 /// Global navigator key — used by WaitingAlertService to show dialogs from
 /// outside the widget tree (e.g. background timers).
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
@@ -170,12 +173,21 @@ class MyApp extends StatelessWidget {
               const AdminGuard(child: InvoiceAdminScreen()),
           '/add-invoice': (context) =>
               const AdminGuard(child: AddInvoiceScreen()),
+          '/software-invoices': (context) =>
+              const AdminGuard(child: SoftwarePaymentsHub()),
+          '/software-quotations': (context) => const AdminGuard(
+            child: SoftwarePaymentsHub(initialPage: 'quotation-history'),
+          ),
+          '/software-quotation-new': (context) =>
+              const AdminGuard(child: SoftwareInvoiceScreen(isQuotation: true)),
+          '/software-invoice-new': (context) =>
+              const AdminGuard(child: SoftwareInvoiceScreen()),
           '/tasks': (context) => const AdminGuard(child: TasksAssignScreen()),
           '/daily-planner': (context) =>
               const AdminGuard(child: AdminDayPlannerScreen()),
           '/employee-status': (context) =>
               const AdminGuard(child: EmployeeStatusScreen()),
-          
+
           '/notifications': (context) =>
               const AdminGuard(child: NotificationsScreen()),
           '/admin-panel': (context) =>
@@ -201,11 +213,11 @@ class MyApp extends StatelessWidget {
 
           // Admin → Tech Projects (create projects, build the team, pick the
           // in-charge, review the whole project).
-         '/tech-projects': (context) =>
-    AdminGuard(child: TechProjectsAdminScreen()),
-'/reports': (context) => AdminGuard(
-  child: ClientsFullReportScreen(business: {'name': 'Client Report'}),
-),
+          '/tech-projects': (context) =>
+              AdminGuard(child: TechProjectsAdminScreen()),
+          '/reports': (context) => AdminGuard(
+            child: ClientsFullReportScreen(business: {'name': 'Client Report'}),
+          ),
           '/attendance': (context) => const HrmsAttendanceEntry(),
           '/employee/dashboard': (context) => const EmployeeDashboardPage(),
           '/employee/attendance': (context) => const EmployeeAttendancePage(),

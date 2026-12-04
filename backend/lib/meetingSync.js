@@ -181,8 +181,7 @@ async function syncParticipants(conn, meeting, now, { existingSchedule = false, 
       "DELETE FROM meeting_tracking_sessions WHERE meeting_id = ? AND employee_name = ? AND status = 'SCHEDULED'",
       [meeting.id, name],
     );
-    const end = meeting.end_at && meeting.end_at < now ? meeting.end_at : now;
-    await closeSessions(conn, meeting.id, 'CANCELLED', end, name);
+    await closeSessions(conn, meeting.id, 'CANCELLED', now, name);
   }
 
   for (const [key, { name, source, group }] of desired) {
@@ -238,12 +237,6 @@ async function finish(conn, meeting, status, end) {
   meeting.status = status;
 }
 
-async function closeEndedMeeting(conn, meeting, now) {
-  if (meeting.status !== 'Active' || !meeting.end_at || meeting.end_at > now) return false;
-  await finish(conn, meeting, 'Completed', meeting.end_at);
-  return true;
-}
-
 async function backfillOpenMeetings() {
   const [rows] = await db.query("SELECT id FROM scheduled_meetings WHERE status IN ('Scheduled', 'Active')");
   for (const { id } of rows) {
@@ -267,16 +260,9 @@ async function backfillOpenMeetings() {
 }
 
 async function closeEndedMeetings() {
-  const now = istNowString();
-  const [rows] = await db.query(
-    "SELECT id FROM scheduled_meetings WHERE status = 'Active' AND end_at <= ?", [now],
-  );
-  let closed = 0;
-  for (const { id } of rows) {
-    const changed = await transaction(async (conn) => closeEndedMeeting(conn, await lockMeeting(conn, id), now));
-    if (changed) closed++;
-  }
-  return { closed };
+  // The scheduled end is an estimate, not a lifecycle deadline.  An active
+  // meeting stays active until its organizer explicitly completes or rejects it.
+  return { closed: 0 };
 }
 
 async function updateGroupMeetings(conn, oldName, newName) {
@@ -289,7 +275,6 @@ async function updateGroupMeetings(conn, oldName, newName) {
     const meeting = await lockMeeting(conn, id);
     const groups = safeJsonArray(meeting.groups);
     if (!groups.some((group) => nameKey(group) === nameKey(oldName))) continue;
-    await closeEndedMeeting(conn, meeting, now);
     if (!open(meeting)) {
       changed = true;
       continue;
@@ -332,16 +317,13 @@ async function getLiveSessionsForEmployee(employeeName, date) {
   return rows.map((row) => {
     let seconds = Number(row.duration_secs || 0);
     if (row.status === 'ACTIVE' && row.started_at) {
-      const end = row.scheduled_end && row.scheduled_end < now ? row.scheduled_end : now;
-      seconds += Math.max(0, (wallToEpoch(end) - wallToEpoch(row.active_since || row.started_at)) / 1000);
+      seconds += Math.max(0, (wallToEpoch(now) - wallToEpoch(row.active_since || row.started_at)) / 1000);
     }
     return {
       sessionId: row.id, meetingId: row.meeting_id, title: row.title || 'Meeting',
       host: row.host_name || '', link: row.meeting_link || '', details: row.meeting_details || '',
       status: row.status, meetingStatus: row.meeting_status,
-      remainingSecs: row.status === 'ACTIVE' && row.scheduled_end
-        ? Math.max(0, (wallToEpoch(row.scheduled_end) - wallToEpoch(now)) / 1000)
-        : null,
+      remainingSecs: null,
       scheduledStart: row.scheduled_start, scheduledEnd: row.scheduled_end,
       startedAt: row.started_at, endedAt: row.ended_at, durationSecs: seconds,
     };
@@ -378,7 +360,7 @@ async function meetingWork(employee, from, now, to) {
       add(wallToEpoch(start), wallToEpoch(end));
     }
     if (row.status === 'ACTIVE') {
-      const stop = Math.min(wallToEpoch(row.scheduled_end) ?? Infinity, to.getTime());
+      const stop = to.getTime();
       const start = wallToEpoch(row.active_since) ?? started;
       add(start, stop);
       if (start !== null && start <= now.getTime() && stop > now.getTime()) {

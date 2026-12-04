@@ -297,6 +297,16 @@ class _Api {
   Future<Map<String, dynamic>> patch(String p, Map<String, dynamic> b) => _go(
     http.patch(_u(p), headers: _h, body: jsonEncode({'employee': me, ...b})),
   );
+
+  /// Meetings are still created and managed in the Chat hub. This read-only
+  /// bridge makes the employee's scheduled meetings visible in the project
+  /// workspace, without duplicating a second meeting system.
+  Future<Map<String, dynamic>> scheduledMeetings() => _go(
+    http.get(
+      Uri.parse('${ApiConfig.baseUrl}/chat/meetings/scheduled'),
+      headers: _h,
+    ),
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -482,6 +492,10 @@ class _TechHomeState extends State<_TechHome> {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 350), () => _tick.value++);
     });
+    _socket!.on('meeting_tracking_updated', (_) {
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 350), () => _tick.value++);
+    });
     // Deep-link: open the given project directly once the page is mounted.
     final target = widget.initialProjectName?.trim() ?? '';
     if (target.isNotEmpty) {
@@ -561,7 +575,7 @@ class _ProjectsList extends StatelessWidget {
       load: () => api.get('/projects'),
       builder: (context, data, reload) {
         final projects = _maps(data['data']);
-        final canEdit = data['admin'] == true;
+        final adminCanEdit = data['admin'] == true;
         // The server is the source of truth for this permission. This keeps the
         // employee UI and API access aligned for the two approved roles.
         final canCreate = data['can_create_projects'] == true;
@@ -633,27 +647,30 @@ class _ProjectsList extends StatelessWidget {
                     ),
                   ),
                   if (showQuickWork)
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      for (final item in const [('Meeting', 'MEETING', Icons.groups_rounded), ('Additional work', 'ADDITIONAL_WORK', Icons.add_task_rounded)])
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: _blue),
-                          onPressed: () async {
-                            final existing = projects.where((p) =>
-                                _s(p['project_type']) == item.$2 &&
-                                _s(p['created_by']).trim().toLowerCase() == api.me.trim().toLowerCase() &&
-                                _s(p['status']) != 'COMPLETED').toList();
-                            if (existing.isNotEmpty) {
-                              onOpen(_i(existing.first['id']));
-                              return;
-                            }
-                            final id = await showDialog<int>(context: context, barrierDismissible: false,
-                                builder: (_) => _QuickWorkDialog(api: api, type: item.$2));
-                            if (id != null) { reload(); onOpen(id); }
-                          },
-                          icon: Icon(item.$3),
-                          label: Text(item.$1, style: const TextStyle(fontWeight: FontWeight.w800)),
-                        ),
-                    ]),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: _blue),
+                      onPressed: () async {
+                        final existing = projects.where((p) =>
+                            _s(p['project_type']) == 'ADDITIONAL_WORK' &&
+                            _s(p['created_by']).trim().toLowerCase() == api.me.trim().toLowerCase() &&
+                            _s(p['status']) != 'COMPLETED').toList();
+                        if (existing.isNotEmpty) {
+                          onOpen(_i(existing.first['id']));
+                          return;
+                        }
+                        final id = await showDialog<int>(
+                          context: context,
+                          barrierDismissible: false,
+                          builder: (_) => _QuickWorkDialog(
+                            api: api,
+                            type: 'ADDITIONAL_WORK',
+                          ),
+                        );
+                        if (id != null) { reload(); onOpen(id); }
+                      },
+                      icon: const Icon(Icons.add_task_rounded),
+                      label: const Text('Additional work', style: TextStyle(fontWeight: FontWeight.w800)),
+                    ),
                   if (showQuickWork) const SizedBox(width: 8),
                   if (canCreate)
                     FilledButton.icon(
@@ -739,7 +756,11 @@ class _ProjectsList extends StatelessWidget {
                           itemBuilder: (context, i) => _projectCard(
                             context,
                             projects[i],
-                            canEdit,
+                            adminCanEdit || _maps(projects[i]['members']).any(
+                              (member) => member['is_incharge'] == true &&
+                                  _s(member['employee_name']).trim().toLowerCase() ==
+                                      api.me.trim().toLowerCase(),
+                            ),
                             () => onOpen(_i(projects[i]['id'])),
                             () async {
                               if (await showDialog<bool>(
@@ -1016,7 +1037,7 @@ class _ProjectsList extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Project editor (admin): details + team (persons only) + in-charge
+// Project editor (admin or assigned in-charge): details + team + in-charge
 // ─────────────────────────────────────────────────────────────────────────────
 class _ProjectEditor extends StatefulWidget {
   final _Api api;
@@ -1525,31 +1546,15 @@ class _ProjectView extends StatelessWidget {
       builder: (context, data, reload) {
         final p = Map<String, dynamic>.from(data['data'] as Map);
         final acc = Map<String, dynamic>.from(p['access'] as Map);
-        final reviewer = acc['admin'] == true || acc['incharge'] == true;
-        final adminView = acc['admin'] == true;
+        final canManage = acc['admin'] == true || acc['incharge'] == true;
         final counts = Map<String, dynamic>.from(p['counts'] as Map? ?? {});
-        final tabs = adminView
-            ? <(String, IconData)>[
-                ('Project Pulse', Icons.dashboard_rounded),
-                ('Work Board', Icons.checklist_rounded),
-                ('Day Planner', Icons.event_note_rounded),
-                ('Live Tracking', Icons.timer_rounded),
-                ('Performance', Icons.insights_rounded),
-                ('Corrections', Icons.replay_circle_filled_rounded),
-                if (reviewer) ('Review', Icons.fact_check_rounded),
-                ('History', Icons.history_rounded),
-              ]
-            : <(String, IconData)>[
-                ('My Focus', Icons.bolt_rounded),
-                ('My Tasks', Icons.checklist_rounded),
-                ('Day Planner', Icons.event_note_rounded),
-                ('Live Tracking', Icons.timer_rounded),
-                ('My Performance', Icons.insights_rounded),
-                ('Fixes', Icons.build_circle_rounded),
-                if (reviewer) ('Review', Icons.fact_check_rounded),
-                ('Activity', Icons.history_rounded),
-                ('Project Details', Icons.info_outline_rounded),
-              ];
+        final members = _maps(p['members']);
+        const tabs = <(String, IconData)>[
+          ('Now', Icons.bolt_rounded),
+          ('Tasks', Icons.checklist_rounded),
+          ('Review', Icons.fact_check_rounded),
+          ('Activity', Icons.history_rounded),
+        ];
         return DefaultTabController(
           length: tabs.length,
           initialIndex: 0,
@@ -1558,52 +1563,43 @@ class _ProjectView extends StatelessWidget {
             children: [
               Container(
                 margin: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-                padding: const EdgeInsets.all(18),
-                decoration: _surface(),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 13),
+                decoration: _surface(color: const Color(0xFFF8FBFF), border: const Color(0xFFD9E7FA), radius: 14),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 10,
                   children: [
-                    Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 10,
-                      runSpacing: 6,
-                      children: [
-                        TextButton.icon(
-                          onPressed: onBack,
-                          icon: const Icon(Icons.arrow_back_rounded, size: 17),
-                          label: const Text('All projects'),
-                        ),
-                        Text(
-                          _s(p['name']),
-                          style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w900,
-                            color: _ink,
-                          ),
-                        ),
-                        _statusChip(_s(p['status'])),
-                        _chip(
-                          'In-charge: ${_s(p['incharge_name']).isEmpty ? '—' : _s(p['incharge_name'])}',
-                          const Color(0xFFFEF3C7),
-                          const Color(0xFF92400E),
-                          icon: Icons.star_rounded,
-                        ),
-                      ],
+                    TextButton.icon(
+                      onPressed: onBack,
+                      icon: const Icon(Icons.arrow_back_rounded, size: 17),
+                      label: const Text('All projects'),
                     ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Text(
-                          '${_i(p['progress'])}% approved',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: _blue,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ClipRRect(
+                    Text(
+                      _s(p['name']),
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: _ink),
+                    ),
+                    _statusChip(_s(p['status'])),
+                    _chip(
+                      'In-charge: ${_s(p['incharge_name']).isEmpty ? '—' : _s(p['incharge_name'])}',
+                      const Color(0xFFFEF3C7),
+                      const Color(0xFF92400E),
+                      icon: Icons.star_rounded,
+                    ),
+                    _chip(
+                      'Approved team ${members.length}',
+                      const Color(0xFFDCFCE7),
+                      _green,
+                      icon: Icons.groups_rounded,
+                    ),
+                    SizedBox(
+                      width: 170,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${_i(p['progress'])}% approved', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: _blue)),
+                          const SizedBox(height: 4),
+                          ClipRRect(
                             borderRadius: BorderRadius.circular(8),
                             child: LinearProgressIndicator(
                               value: _i(p['progress']) / 100,
@@ -1612,17 +1608,20 @@ class _ProjectView extends StatelessWidget {
                               color: _blue,
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Text(
-                          '${_i(counts['total'])} tasks · ${_i(counts['in_review'])} in review · ${_i(counts['corrections_open'])} corrections',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: _muted,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
+                    ),
+                    if (canManage)
+                      FilledButton.icon(
+                        onPressed: () async {
+                          if (await _taskForm(context, api, p) && context.mounted) reload();
+                        },
+                        icon: const Icon(Icons.add_task_rounded, size: 18),
+                        label: const Text('Add task'),
+                      ),
+                    Text(
+                      '${_i(counts['total'])} tasks · ${_i(counts['in_review'])} waiting review',
+                      style: const TextStyle(fontSize: 11.5, color: _muted, fontWeight: FontWeight.w600),
                     ),
                   ],
                 ),
@@ -1681,28 +1680,21 @@ class _ProjectView extends StatelessWidget {
               Expanded(
                 child: TabBarView(
                   children: [
-                    if (adminView) ...[
-                      _OverviewTab(project: p, api: api, tick: tick),
-                      _DailyTab(api: api, project: p, tick: tick),
-                      _ProjectPlannerTab(api: api, project: p, tick: tick),
-                      _LiveTab(api: api, project: p, tick: tick),
-                      _ProjectPerformanceTab(api: api, project: p, tick: tick),
-                      _CorrectionsTab(api: api, project: p, tick: tick),
-                      if (reviewer)
-                        _ReviewTab(api: api, project: p, tick: tick),
-                      _HistoryTab(api: api, project: p, tick: tick),
-                    ] else ...[
-                      _DeveloperFocusTab(api: api, project: p, tick: tick),
-                      _DailyTab(api: api, project: p, tick: tick),
-                      _ProjectPlannerTab(api: api, project: p, tick: tick),
-                      _LiveTab(api: api, project: p, tick: tick),
-                      _ProjectPerformanceTab(api: api, project: p, tick: tick),
-                      _CorrectionsTab(api: api, project: p, tick: tick),
-                      if (reviewer)
-                        _ReviewTab(api: api, project: p, tick: tick),
-                      _HistoryTab(api: api, project: p, tick: tick),
-                      _OverviewTab(project: p, api: api, tick: tick),
-                    ],
+                    _WorkspaceNowTab(
+                      api: api,
+                      project: p,
+                      tick: tick,
+                      canManage: canManage,
+                    ),
+                    _DailyTab(api: api, project: p, tick: tick),
+                    canManage
+                        ? _ReviewTab(api: api, project: p, tick: tick)
+                        : _CorrectionsTab(api: api, project: p, tick: tick),
+                    _ProjectActivityHub(
+                      api: api,
+                      project: p,
+                      tick: tick,
+                    ),
                   ],
                 ),
               ),
@@ -1712,6 +1704,376 @@ class _ProjectView extends StatelessWidget {
       },
     );
   }
+}
+
+/// The first workspace screen answers the three questions an employee or
+/// in-charge needs at the start of the day: what do I work on, what is the
+/// team doing, and what did the next meeting decide?
+class _WorkspaceNowTab extends StatelessWidget {
+  final _Api api;
+  final Map<String, dynamic> project;
+  final ValueNotifier<int> tick;
+  final bool canManage;
+
+  const _WorkspaceNowTab({
+    required this.api,
+    required this.project,
+    required this.tick,
+    required this.canManage,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final projectId = _i(project['id']);
+    final tags = (project['correction_tags'] as List? ?? [])
+        .map((item) => '$item')
+        .toList();
+    return _Loader(
+      tick: tick,
+      load: () async {
+        final taskData = await api.get('/projects/$projectId/tasks', {
+          'scope': canManage ? 'all' : 'mine',
+        });
+        Map<String, dynamic> meetingData = const {'data': []};
+        try {
+          meetingData = await api.scheduledMeetings();
+        } catch (_) {
+          // The project must remain usable even if Chat is unavailable.
+        }
+        return {'tasks': taskData['data'], 'meetings': meetingData['data']};
+      },
+      builder: (context, data, reload) {
+        final tasks = _maps(data['tasks']);
+        final meetings = _maps(data['meetings'])
+            .where((meeting) => _s(meeting['status']) != 'Completed')
+            .toList();
+        final working = tasks.where(
+          (task) => task['running'] == true || _s(task['status']) == 'IN PROGRESS',
+        ).toList();
+        final ready = tasks.where(
+          (task) => ['ADDED', 'ON HOLD'].contains(_s(task['status'])),
+        ).toList();
+        final review = tasks.where((task) => _s(task['status']) == 'IN REVIEW').toList();
+        final active = working.isNotEmpty
+            ? working.first
+            : (ready.isNotEmpty ? ready.first : null);
+
+        final focus = Container(
+          padding: const EdgeInsets.all(14),
+          decoration: _surface(radius: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _sectionHeader(
+                Icons.bolt_rounded,
+                'WORK NOW',
+                trailing: _chip(
+                  working.isNotEmpty ? 'Working' : 'Up next',
+                  working.isNotEmpty
+                      ? const Color(0xFFDCFCE7)
+                      : const Color(0xFFEFF6FF),
+                  working.isNotEmpty ? _green : _blue,
+                ),
+              ),
+              if (active == null)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 20),
+                  child: Text(
+                    'No task is waiting. Your next assignment will appear here.',
+                    style: TextStyle(color: _muted, fontSize: 12.5),
+                  ),
+                )
+              else
+                _TaskCard(
+                  task: active,
+                  api: api,
+                  project: project,
+                  correctionTags: tags,
+                  onChanged: reload,
+                  showAssignee: canManage,
+                ),
+              if (ready.length > 1) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '${ready.length - 1} more task${ready.length == 2 ? '' : 's'} ready after this one',
+                  style: const TextStyle(color: _muted, fontSize: 11.5),
+                ),
+              ],
+            ],
+          ),
+        );
+
+        final board = Container(
+          padding: const EdgeInsets.all(14),
+          decoration: _surface(radius: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _sectionHeader(
+                Icons.view_kanban_outlined,
+                'PROJECT BOARD',
+                trailing: Text(
+                  '${tasks.length} active',
+                  style: const TextStyle(color: _muted, fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _miniBoardColumn('To do', ready, const Color(0xFFEFF6FF), _blue)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _miniBoardColumn('In progress', working, const Color(0xFFDCFCE7), _green)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _miniBoardColumn('Review', review, const Color(0xFFEDE9FE), const Color(0xFF6D28D9))),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final meetingPanel = _MeetingDecisionPanel(
+          meetings: meetings,
+          canManage: canManage,
+          project: project,
+          api: api,
+          onChanged: reload,
+        );
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 1060;
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+              children: [
+                if (wide)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(width: 330, child: focus),
+                      const SizedBox(width: 10),
+                      Expanded(child: board),
+                      const SizedBox(width: 10),
+                      SizedBox(width: 290, child: meetingPanel),
+                    ],
+                  )
+                else ...[
+                  focus,
+                  const SizedBox(height: 10),
+                  board,
+                  const SizedBox(height: 10),
+                  meetingPanel,
+                ],
+                const SizedBox(height: 14),
+                _workflowTimeline(
+                  meetings.isNotEmpty,
+                  project['members'] as List? ?? const [],
+                  active != null,
+                  review.isNotEmpty,
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _miniBoardColumn(
+    String title,
+    List<Map<String, dynamic>> tasks,
+    Color tint,
+    Color color,
+  ) => Container(
+    constraints: const BoxConstraints(minHeight: 182),
+    padding: const EdgeInsets.all(9),
+    decoration: BoxDecoration(
+      color: tint,
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: color.withValues(alpha: .18)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('$title (${tasks.length})', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: color)),
+        const SizedBox(height: 8),
+        if (tasks.isEmpty)
+          const Text('Nothing here', style: TextStyle(fontSize: 10.5, color: _muted))
+        else
+          for (final task in tasks.take(3))
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: _line)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_s(task['title']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: _ink)),
+                  const SizedBox(height: 4),
+                  Text(_s(task['assigned_to_name']).isEmpty ? 'Unassigned' : _s(task['assigned_to_name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9.5, color: _muted)),
+                ],
+              ),
+            ),
+      ],
+    ),
+  );
+}
+
+class _MeetingDecisionPanel extends StatelessWidget {
+  final List<Map<String, dynamic>> meetings;
+  final bool canManage;
+  final Map<String, dynamic> project;
+  final _Api api;
+  final Future<void> Function() onChanged;
+
+  const _MeetingDecisionPanel({
+    required this.meetings,
+    required this.canManage,
+    required this.project,
+    required this.api,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final meeting = meetings.isEmpty ? null : meetings.first;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: _surface(radius: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionHeader(Icons.forum_outlined, 'MEETING & DECISIONS'),
+          if (meeting == null)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 14),
+              child: Text('No meeting is scheduled for you in Chat.', style: TextStyle(color: _muted, fontSize: 12)),
+            )
+          else ...[
+            Text(_s(meeting['title']).isEmpty ? 'Scheduled meeting' : _s(meeting['title']), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: _ink)),
+            const SizedBox(height: 5),
+            _meta(Icons.calendar_month_rounded, _stamp(meeting['start_at'] ?? meeting['meeting_time'])),
+            const SizedBox(height: 5),
+            _meta(Icons.groups_rounded, _s(meeting['host_name']).isEmpty ? 'Chat meeting' : 'Host: ${_s(meeting['host_name'])}'),
+            if (_s(meeting['meeting_details']).isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8)),
+                child: Text(_s(meeting['meeting_details']), maxLines: 4, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: _ink, height: 1.35)),
+              ),
+            ],
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () => _meetingDetailsDialog(context, meeting),
+              icon: const Icon(Icons.chat_bubble_outline_rounded, size: 16),
+              label: const Text('View meeting details'),
+            ),
+            if (canManage) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () async {
+                    if (await _meetingDecisionTaskDialog(context, api, project, meeting) && context.mounted) {
+                      await onChanged();
+                    }
+                  },
+                  icon: const Icon(Icons.add_task_rounded, size: 17),
+                  label: const Text('Create task from decision'),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+Widget _workflowTimeline(bool hasMeeting, List members, bool hasWork, bool hasReview) {
+  final steps = <(String, bool)>[
+    ('Meeting scheduled', hasMeeting),
+    ('Team approved', members.isNotEmpty),
+    ('Task assigned', hasWork),
+    ('Review', hasReview),
+    ('Done', false),
+  ];
+  return Container(
+    padding: const EdgeInsets.all(14),
+    decoration: _surface(radius: 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionHeader(Icons.route_rounded, 'WORKFLOW'),
+        Row(
+          children: [
+            for (var index = 0; index < steps.length; index++) ...[
+              Expanded(
+                child: Column(
+                  children: [
+                    Icon(
+                      steps[index].$2 ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                      size: 21,
+                      color: steps[index].$2 ? _green : const Color(0xFF94A3B8),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(steps[index].$1, textAlign: TextAlign.center, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: _ink)),
+                  ],
+                ),
+              ),
+              if (index < steps.length - 1)
+                Expanded(child: Container(height: 2, color: steps[index].$2 ? _green : const Color(0xFFE2E8F0))),
+            ],
+          ],
+        ),
+      ],
+    ),
+  );
+}
+
+class _ProjectActivityHub extends StatelessWidget {
+  final _Api api;
+  final Map<String, dynamic> project;
+  final ValueNotifier<int> tick;
+  const _ProjectActivityHub({required this.api, required this.project, required this.tick});
+
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
+    length: 5,
+    child: Column(
+      children: [
+        Container(
+          margin: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+          decoration: _surface(radius: 12),
+          child: const TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            labelColor: _blue,
+            unselectedLabelColor: _muted,
+            tabs: [
+              Tab(text: 'Plan'),
+              Tab(text: 'Live'),
+              Tab(text: 'Progress'),
+              Tab(text: 'History'),
+              Tab(text: 'Details'),
+            ],
+          ),
+        ),
+        Expanded(
+          child: TabBarView(
+            children: [
+              _ProjectPlannerTab(api: api, project: project, tick: tick),
+              _LiveTab(api: api, project: project, tick: tick),
+              _ProjectPerformanceTab(api: api, project: project, tick: tick),
+              _HistoryTab(api: api, project: project, tick: tick),
+              _OverviewTab(project: project, api: api, tick: tick),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 // ── Project-connected Day Planner ───────────────────────────────────────────
@@ -3403,6 +3765,162 @@ Future<bool> _confirm(
     ),
   );
   return r == true;
+}
+
+void _meetingDetailsDialog(BuildContext context, Map<String, dynamic> meeting) {
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(
+        _s(meeting['title']).isEmpty ? 'Meeting details' : _s(meeting['title']),
+        style: const TextStyle(fontWeight: FontWeight.w900),
+      ),
+      content: SizedBox(
+        width: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _meta(Icons.calendar_month_rounded, _stamp(meeting['start_at'] ?? meeting['meeting_time'])),
+            const SizedBox(height: 8),
+            _meta(
+              Icons.person_outline_rounded,
+              _s(meeting['host_name']).isEmpty ? 'Chat meeting' : 'Host: ${_s(meeting['host_name'])}',
+            ),
+            if (_s(meeting['meeting_details']).isNotEmpty) ...[
+              const SizedBox(height: 16),
+              const Text('Agenda / decisions', style: TextStyle(fontWeight: FontWeight.w900)),
+              const SizedBox(height: 6),
+              Text(_s(meeting['meeting_details']), style: const TextStyle(height: 1.45)),
+            ],
+            if (_s(meeting['meeting_link']).isNotEmpty) ...[
+              const SizedBox(height: 14),
+              SelectableText(_s(meeting['meeting_link']), style: const TextStyle(color: _blue, fontSize: 12)),
+            ],
+          ],
+        ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+    ),
+  );
+}
+
+/// Turns a decision written in the Chat meeting into an assigned Tech task.
+Future<bool> _meetingDecisionTaskDialog(
+  BuildContext context,
+  _Api api,
+  Map<String, dynamic> project,
+  Map<String, dynamic> meeting,
+) async {
+  final members = _maps(project['members']);
+  if (members.isEmpty) {
+    _snack(context, 'Add and approve a project team before assigning a meeting decision.');
+    return false;
+  }
+  final title = TextEditingController();
+  final details = TextEditingController(text: _s(meeting['meeting_details']));
+  var assignee = _i(members.first['employee_id']);
+  var date = DateTime.now();
+  String? error;
+  final created = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) => AlertDialog(
+        title: const Text('Create task from meeting decision', style: TextStyle(fontWeight: FontWeight.w900)),
+        content: SizedBox(
+          width: 490,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(9)),
+                  child: Text(
+                    'From Chat meeting: ${_s(meeting['title']).isEmpty ? 'Scheduled meeting' : _s(meeting['title'])}',
+                    style: const TextStyle(color: _blue, fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: title,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Decision task *', border: OutlineInputBorder(), isDense: true),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: details,
+                  minLines: 3,
+                  maxLines: 5,
+                  decoration: const InputDecoration(labelText: 'Decision details', border: OutlineInputBorder(), isDense: true),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<int>(
+                  initialValue: assignee,
+                  decoration: const InputDecoration(labelText: 'Assign to', border: OutlineInputBorder(), isDense: true),
+                  items: [
+                    for (final member in members)
+                      DropdownMenuItem(value: _i(member['employee_id']), child: Text(_s(member['employee_name']))),
+                  ],
+                  onChanged: (value) => set(() => assignee = value ?? assignee),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final selected = await showDatePicker(
+                      context: ctx,
+                      initialDate: date,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime(2035),
+                    );
+                    if (selected != null) set(() => date = selected);
+                  },
+                  icon: const Icon(Icons.calendar_month_rounded, size: 17),
+                  label: Text('Plan for ${_day(_iso(date))}'),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 10),
+                  Text(error!, style: const TextStyle(color: _red, fontSize: 12, fontWeight: FontWeight.w700)),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton.icon(
+            onPressed: () async {
+              if (title.text.trim().isEmpty) {
+                set(() => error = 'Enter the task from this decision');
+                return;
+              }
+              try {
+                final meetingTitle = _s(meeting['title']).isEmpty ? 'Chat meeting' : _s(meeting['title']);
+                await api.post('/projects/${project['id']}/tasks', {
+                  'title': title.text.trim(),
+                  'details': '[Meeting: $meetingTitle]\n${details.text.trim()}'.trim(),
+                  'tag': 'Feature',
+                  'task_date': _iso(date),
+                  'assigned_to_id': assignee,
+                });
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              } on TechApiException catch (e) {
+                set(() => error = e.message);
+              }
+            },
+            icon: const Icon(Icons.add_task_rounded, size: 17),
+            label: const Text('Create task'),
+          ),
+        ],
+      ),
+    ),
+  );
+  title.dispose();
+  details.dispose();
+  return created == true;
 }
 
 /// Start / restart / hold / complete a task (asks for the hold reason, and for

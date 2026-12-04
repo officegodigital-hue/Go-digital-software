@@ -626,8 +626,7 @@ class _LiveTrackingTasksPageState extends State<LiveTrackingTasksPage> {
     var secs = _durationSeconds(s['durationSecs']);
     if (status == 'ACTIVE') {
       final elapsed = _meetingElapsed.elapsed.inSeconds;
-      final remaining = s['remainingSecs'];
-      secs += remaining is int && remaining < elapsed ? remaining : elapsed;
+      secs += elapsed;
     }
 
     Color chipColor;

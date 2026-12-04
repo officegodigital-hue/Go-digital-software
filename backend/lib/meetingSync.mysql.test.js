@@ -289,11 +289,12 @@ test('meeting routes and task routes preserve independent tracking in MySQL', {
   now = Date.parse('2035-07-15T04:55:00Z');
   server = await boot();
   const recovered = (await live(2, '2035-07-15')).find((row) => row.meetingId === automatic);
-  assert.equal(recovered.status, 'COMPLETED');
+  assert.equal(recovered.status, 'ACTIVE');
   assert.equal(recovered.startedAt, '2035-07-15 10:12:00');
-  assert.equal(recovered.endedAt, '2035-07-15 10:20:00');
-  assert.equal(recovered.durationSecs, 480);
-  assert.ok(events.some(([name, payload]) => name === 'meeting_tracking_updated' && payload.closed > 0));
+  assert.equal(recovered.endedAt, null);
+  assert.equal(recovered.durationSecs, 780);
+  await request(`/chat/meetings/${automatic}/complete`, { method: 'PATCH' });
+  assert.equal((await live(2, '2035-07-15')).find((row) => row.meetingId === automatic).status, 'COMPLETED');
   const [[duplicates]] = await db.query(
     'SELECT COUNT(*) AS n FROM meeting_tracking_sessions WHERE meeting_id = ? AND employee_name = ?', [group, 'Ravi'],
   );

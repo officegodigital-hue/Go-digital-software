@@ -106,6 +106,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
     {'title': 'Quotations', 'route': '/quotations'},
 
     {'title': 'Invoice', 'route': '/invoice'},
+    {'title': 'Software Payments', 'route': '/software-invoices'},
     {'title': 'Tasks Assign', 'route': '/tasks'},
     {'title': 'Daily Planner', 'route': '/daily-planner'},
     {'title': 'Employee Status', 'route': '/employee-status'},
@@ -124,6 +125,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
     {'title': 'Packages', 'route': '/packages'},
     {'title': 'Quotations', 'route': '/quotations'},
     {'title': 'Invoice', 'route': '/invoice'},
+    {'title': 'Software Payments', 'route': '/software-invoices'},
     {'title': 'Tasks Assign', 'route': '/tasks'},
     {'title': 'Daily Planner', 'route': '/daily-planner'},
     {'title': 'Employee Status', 'route': '/employee-status'},
@@ -262,6 +264,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
       '/packages': 'Packages',
       '/quotations': 'Quotations',
       '/invoice': 'Invoice',
+      '/software-invoices': 'Software Payments',
       '/tasks': 'Tasks Assign',
       '/daily-planner': 'Daily Planner',
       '/employee-status': 'Employee Status',

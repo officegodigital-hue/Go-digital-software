@@ -15,6 +15,7 @@
 // - Day Planner preserved
 // - Alerts preserved
 
+import 'dart:async';
 import 'dart:convert';
 import 'package:godigital_portal/widgets/employee_performance.dart';
 
@@ -26,7 +27,9 @@ import 'package:provider/provider.dart';
 import '../../layouts/admin_layout.dart';
 import '../../services/api_config.dart';
 import '../../services/auth_service.dart';
+import '../../services/socket_auth.dart';
 import 'package:godigital_portal/widgets/alerts_section.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
 
 class _Palette {
   static const primary = Color(0xFF0757D5);
@@ -110,6 +113,8 @@ class _AdminDashboardState extends State<AdminDashboard>
   late AnimationController _heroController;
   late Animation<double> _fadeAnimation;
   late Animation<Offset> _slideAnimation;
+  io.Socket? _socket;
+  Timer? _socketDebounce;
 
   @override
   void initState() {
@@ -142,12 +147,31 @@ class _AdminDashboardState extends State<AdminDashboard>
 
     _entranceController.forward();
     _fetchDashboardData();
+    _socket = io.io(
+      ApiConfig.socketUrl,
+      io.OptionBuilder()
+          .setAuthFn(authenticateSocket)
+          .setTransports(['websocket'])
+          .enableForceNew()
+          .disableAutoConnect()
+          .build(),
+    )..connect();
+    _socket!.on('performance_updated', (_) => _scheduleLiveRefresh());
+  }
+
+  void _scheduleLiveRefresh() {
+    _socketDebounce?.cancel();
+    _socketDebounce = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) unawaited(_fetchDashboardData(silent: true));
+    });
   }
 
   @override
   void dispose() {
     _entranceController.dispose();
     _heroController.dispose();
+    _socketDebounce?.cancel();
+    _socket?.dispose();
     super.dispose();
   }
 
@@ -163,8 +187,8 @@ class _AdminDashboardState extends State<AdminDashboard>
     };
   }
 
-  Future<void> _fetchDashboardData() async {
-    if (mounted) {
+  Future<void> _fetchDashboardData({bool silent = false}) async {
+    if (mounted && !silent) {
       setState(() {
         _loading = true;
         _error = null;
@@ -514,7 +538,7 @@ class _AdminDashboardState extends State<AdminDashboard>
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = 'Some dashboard data could not be loaded';
+          if (!silent) _error = 'Some dashboard data could not be loaded';
           _loading = false;
         });
       }
@@ -684,6 +708,13 @@ class _AdminDashboardState extends State<AdminDashboard>
         _Palette.completed,
         '/add-invoice',
       ),
+      _NavTile(
+        'Software Payments',
+        'Software invoice & milestones',
+        Icons.payments_rounded,
+        Color(0xFF0B67C2),
+        '/software-invoices',
+      ),
     ],
     'Work & Performance': [
       _NavTile(
@@ -769,6 +800,7 @@ class _AdminDashboardState extends State<AdminDashboard>
   '/packages',
   '/quotations',
   '/invoice',
+  '/software-invoices',
   '/tasks',
   '/daily-planner',
   '/employee-status',

@@ -421,6 +421,7 @@ class _DashboardWorkTablesState extends State<DashboardWorkTables> {
   Future<void> _showDetails(Map<String, dynamic> item) async {
     final isReview = item['kind'] == 'REVIEW';
     final isCalendar = item['kind'] == 'CONTENT_CALENDAR';
+    final isTech = '${item['kind'] ?? ''}'.toUpperCase() == 'TECH';
     final (statusText, statusColor) = _statusLook(item);
     Widget info(String label, String value, {Color? color}) => Padding(
           padding: const EdgeInsets.only(bottom: 9),
@@ -597,14 +598,17 @@ class _DashboardWorkTablesState extends State<DashboardWorkTables> {
                             ),
                           ),
                       ]),
-                    if (widget.onOpenWorkspace != null)
+                    if ((isTech && widget.onOpenTech != null) ||
+                        (!isTech && widget.onOpenWorkspace != null))
                       TextButton.icon(
                         onPressed: () {
                           Navigator.pop(ctx);
                           _openWorkspace(item);
                         },
                         icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                        label: const Text('Open in Employee Workspace'),
+                        label: Text(isTech
+                            ? 'Open in Tech Workspace'
+                            : 'Open in Employee Workspace'),
                       ),
                   ],
                 ),

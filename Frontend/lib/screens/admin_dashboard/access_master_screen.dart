@@ -86,6 +86,7 @@ class _AccessMasterScreenState extends State<AccessMasterScreen> {
         {'key': '/packages', 'title': 'Packages'},
         {'key': '/quotations', 'title': 'Quotations'},
         {'key': '/invoice', 'title': 'Invoice'},
+        {'key': '/software-invoices', 'title': 'Software Payments'},
         {'key': '/tasks', 'title': 'Tasks Assign'},
         {'key': '/daily-planner', 'title': 'Daily Planner'},
         {'key': '/employee-status', 'title': 'Employee Status'},

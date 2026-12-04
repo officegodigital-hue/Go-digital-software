@@ -19,10 +19,12 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import '../../layouts/admin_layout.dart';
 import '../../services/api_config.dart';
 import '../../services/auth_service.dart';
+import '../../services/socket_auth.dart';
 
 // ─────────────────────────────────────────────────────────────
 // PALETTE
@@ -119,6 +121,8 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
   bool _exporting = false;
 
   Timer? _autoRefresh;
+  Timer? _socketDebounce;
+  io.Socket? _socket;
   int _requestId = 0;
 
   @override
@@ -139,11 +143,35 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
         _fetchDetail(_selected!, silent: true);
       }
     });
+    _socket = io.io(
+      ApiConfig.socketUrl,
+      io.OptionBuilder()
+          .setAuthFn(authenticateSocket)
+          .setTransports(['websocket'])
+          .enableForceNew()
+          .disableAutoConnect()
+          .build(),
+    )..connect();
+    _socket!.on('performance_updated', (_) => _scheduleRealtimeRefresh());
+  }
+
+  void _scheduleRealtimeRefresh() {
+    _socketDebounce?.cancel();
+    _socketDebounce = Timer(const Duration(milliseconds: 450), () {
+      if (!mounted) return;
+      if (_selected == null) {
+        unawaited(_fetchOverview(silent: true));
+      } else {
+        unawaited(_fetchDetail(_selected!, silent: true));
+      }
+    });
   }
 
   @override
   void dispose() {
     _autoRefresh?.cancel();
+    _socketDebounce?.cancel();
+    _socket?.dispose();
     super.dispose();
   }
 
@@ -850,10 +878,10 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
             const Text(
               '• Tasks in the period = tasks due in it, plus tasks started, held, restarted, completed or reviewed in it.\n'
               '• Completion compares deliveries with overdue work. Open tasks due today have until the end of the day.\n'
-              '• Productive time compares tracked work within check-in and checkout against attendance after breaks. Overlapping timers count once. An open shift uses the current time.\n'
+              '• Productive time compares tracked work within check-in and checkout against attendance after breaks. A task with zero tracked time gets 0 productive-time credit, so it cannot receive 100% performance.\n'
               '• Delivery uses the due date. Before In, Achieved and Delay Out compare work duration with its estimate.\n'
-              '• Task Manager admin output uses invoice and quotation creation, client record creation, and recorded onboarding completions on pages the employee can access.\n'
-              '• Approval and Day Planner use recorded reviews and eligible attendance days. Only applicable factors contribute to the score.',
+              '• Assigned work, additional assigned work and Tech Workspace work all count for the person who performs them.\n'
+              '• Approval and Day Planner use recorded reviews and every attendance/task-work day. Submit the Day Planner to avoid losing planner points.',
               style: TextStyle(fontSize: 11.5, height: 1.55, color: _P.text),
             ),
           ],
@@ -951,7 +979,12 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
                   _miniStat('${_n(e['totalTasks'])}', 'Tasks'),
                   _miniStat('${_n(e['completed'])}', 'Done'),
                   _miniStat(_s(e['workingHours'], '0m'), 'Worked'),
-                  _miniStat(_pctText(e['productivityPct']), 'Productive'),
+                  _miniStat(
+                    e['productivityPct'] == null
+                        ? '—'
+                        : _pctText(e['productivityPct']),
+                    'Productive',
+                  ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -976,6 +1009,11 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
                   const Spacer(),
                   if (overdue > 0) ...[
                     _badge('$overdue overdue', _P.rejected),
+                    const SizedBox(width: 6),
+                  ],
+                  if (_n(e['workspaceSecs']) > 0 &&
+                      _n(e['attendanceSecs']) == 0) ...[
+                    _badge('Attendance needed', _P.onHold),
                     const SizedBox(width: 6),
                   ],
                   if (active)
@@ -1309,7 +1347,14 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
   Widget _timeCard(Map<String, dynamic> d, double w) {
     final h = _m(d['workingHours']);
     final prod = _n(h['productivityPct']).toDouble();
+    final canMeasureProductivity = h['productivityPct'] != null;
     final tiles = [
+      _Stat(
+        'Workspace task time',
+        _s(h['total'], '0m'),
+        Icons.timer_rounded,
+        _P.purple,
+      ),
       _Stat(
         'Tracked during attendance',
         _s(h['productive'], '0m'),
@@ -1369,17 +1414,31 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
               ),
               const Spacer(),
               Text(
-                h['productivityPct'] == null ? '—' : _pctText(prod),
+                canMeasureProductivity ? _pctText(prod) : '—',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w900,
-                  color: _P.forScore(prod),
+                  color: canMeasureProductivity ? _P.forScore(prod) : _P.muted,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          _bar(prod / 100, _P.forScore(prod), height: 10),
+          if (canMeasureProductivity)
+            _bar(prod / 100, _P.forScore(prod), height: 10)
+          else
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: _P.sky,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                'Check-in and check-out are needed to calculate productivity percentage.',
+                style: TextStyle(fontSize: 10.5, color: _P.muted, fontWeight: FontWeight.w600),
+              ),
+            ),
         ],
       ),
     );
@@ -2368,6 +2427,7 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
             pw.SizedBox(height: 6),
             pw.Row(
               children: [
+                box('Workspace task time', _s(h['total'], '0m')),
                 box('Tracked during attendance', _s(h['productive'], '0m')),
                 box('Attendance after breaks', _s(h['available'], '0m')),
                 box('Idle', _s(h['idle'], '0m')),

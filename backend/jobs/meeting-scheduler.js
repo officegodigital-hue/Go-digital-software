@@ -13,10 +13,7 @@ function refreshMeetingSchedules(io) {
     });
   }
   if (!running) {
-    running = ready.then(closeEndedMeetings).then((result) => {
-      if (result.closed) io?.emit('meeting_tracking_updated', result);
-      return result;
-    }).finally(() => { running = null; });
+    running = ready.then(closeEndedMeetings).finally(() => { running = null; });
   }
   return running;
 }

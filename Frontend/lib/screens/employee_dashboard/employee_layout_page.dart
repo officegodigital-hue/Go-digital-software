@@ -12,6 +12,7 @@ import 'package:godigital_portal/screens/employee_dashboard/designer_dashboard_p
 import 'package:godigital_portal/screens/employee_dashboard/ads_handler_dashboard_page.dart';
 import 'package:godigital_portal/screens/employee_dashboard/videographer_dashboard_page.dart';
 import 'package:godigital_portal/screens/employee_dashboard/page_handler_dashboard_page.dart';
+import 'package:godigital_portal/screens/employee_dashboard/software_developer_dashboard_page.dart';
 
 import 'package:godigital_portal/screens/employee_dashboard/day_planner_screen.dart';
 import 'package:godigital_portal/screens/employee_dashboard/notification_page.dart';
@@ -207,7 +208,27 @@ class _EmployeeLayoutPageState extends State<EmployeeLayoutPage> {
     });
   }
 
+  /// Software Developers have work in both Employee Workspace and Tech
+  /// Workspace. They receive a combined dashboard instead of the generic
+  /// marketing-work dashboard. Keep Website Designers on their existing view.
+  bool _isSoftwareDeveloper() {
+    final auth = context.read<AuthService>();
+    final raw = '${auth.userRole ?? auth.user?['role'] ?? ''}'
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return raw == 'developer' || raw == 'software developer' ||
+        raw.contains('software developer');
+  }
+
   Widget getDashboardByRole(EmployeeRole loggedInRole) {
+    if (_isSoftwareDeveloper()) {
+      return SoftwareDeveloperDashboardPage(
+        onViewAllNotifications: () => setState(() => selectedMenu = 'Notifications'),
+        onOpenWorkspace: _openWorkspaceItem,
+        onOpenTech: _openTechItem,
+      );
+    }
     switch (loggedInRole) {
       case EmployeeRole.designer:
         return DesignerDashboardPage(

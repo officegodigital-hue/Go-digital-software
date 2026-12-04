@@ -36,13 +36,18 @@ async function writeActionHistory(connection, itemId, actorId, action, before, a
 const emitTaskUpdate = (req, trackingItemId, action) => {
   syncDayPlanForItem(trackingItemId).finally(() => {
     try {
+      // The task, Day Planner and performance views all use this same event.
+      // Clear the read cache before consumers request the updated score.
+      try { require('./workspaceTasks').invalidatePerformanceCache?.(); } catch (_) { /* optional while booting */ }
       const io = req.app.get('io');
       if (io) {
-        io.emit('task_updated', {
+        const payload = {
           type: 'TRACKING_ITEM_UPDATE',
           trackingItemId: trackingItemId,
           action: action
-        });
+        };
+        io.emit('task_updated', payload);
+        io.emit('performance_updated', payload);
       }
     } catch (socketErr) {
       console.error('Socket emit error:', socketErr);
@@ -206,6 +211,9 @@ async function computePerformance(taskListId, durationSecs) {
     const expected = timingToMinutes(timing);
     if (!expected) return 'N/A';
     const actual = Math.floor((Number(durationSecs) || 0) / 60);
+    // A completion without recorded work cannot be a fast completion. It is
+    // Delay Out so the row and the central performance score agree.
+    if (actual <= 0) return 'Delay Out';
     if (actual === expected) return 'Achieved';
     return actual < expected ? 'Before In' : 'Delay Out';
   } catch (err) {
@@ -910,7 +918,9 @@ router.post('/:id/complete', async (req, res) => {
     const [rows] = await db.query(`SELECT * FROM time_tracking_task_items WHERE id = ?`, [id]);
     const row = rows[0];
     const durationSecs = calculateWorkingDuration(row, row.complete_time);
-    const performance = req.body.performance || await computePerformance(row.task_list_id, durationSecs);
+    // Timing is calculated from the saved timer, never accepted from the
+    // client. Otherwise a caller could mark zero-time work as Achieved.
+    const performance = await computePerformance(row.task_list_id, durationSecs);
 
     await db.query(
       `UPDATE time_tracking_task_items SET duration_secs = ?, performance = ? WHERE id = ?`,

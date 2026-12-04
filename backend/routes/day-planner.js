@@ -560,12 +560,23 @@ router.post('/submit', async (req, res) => {
        ORDER BY cc_started_at DESC, id DESC`,
       [employeeName],
     );
+    // Tech Workspace uses a separate task table, so it must take part in the
+    // same Day Planner submit guard as Employee Workspace and Calendar work.
+    const [runningTechTasks] = await db.query(
+      `SELECT id AS tech_task_id, p.name AS client_name, t.title AS task
+       FROM tech_tasks t JOIN tech_projects p ON p.id = t.project_id
+       WHERE LOWER(TRIM(t.assigned_to_name)) = LOWER(TRIM(?))
+         AND t.status = 'IN PROGRESS'
+       ORDER BY t.first_start_at DESC, t.id DESC`,
+      [employeeName],
+    ).catch(() => [[]]);
     const activeTasks = [
       ...runningEmployeeTasks.map((task) => ({ ...task, type: 'tracking' })),
       ...runningCalendarRows.map((task) => ({
         ...task,
         type: task.source_assignment_id ? 'calendar_sheet' : 'calendar',
       })),
+      ...runningTechTasks.map((task) => ({ ...task, type: 'tech' })),
     ];
     if (activeTasks.length) {
       return res.status(409).json({
@@ -658,6 +669,13 @@ router.post('/submit', async (req, res) => {
         })
       });
     }
+
+    workspaceTasks.invalidatePerformanceCache?.();
+    const io = req.app.get('io');
+    const payload = { type: 'DAY_PLAN_SUBMITTED', employeeName, date, reportType: currentSubmissionPeriod };
+    io?.emit('task_updated', payload);
+    io?.emit('day_planner_updated', payload);
+    io?.emit('performance_updated', payload);
 
     return res.json({
       success: true,
@@ -1063,6 +1081,12 @@ router.put('/working-hours', async (req, res) => {
        AND plan_date = ?`, // 🟢 Ingu iruntha 'AND is_submitted=1'-ai remove seithuvitten
       [totalWorkingSecs || 0, employeeName, date]
     );
+
+    workspaceTasks.invalidatePerformanceCache?.();
+    const io = req.app.get('io');
+    const payload = { type: 'DAY_PLAN_WORKING_TIME', employeeName, date };
+    io?.emit('day_planner_updated', payload);
+    io?.emit('performance_updated', payload);
 
     return res.json({ success: true, message: 'Working hours updated successfully' });
   } catch (err) {

@@ -969,11 +969,6 @@ function meetingAction(action, notify) {
       if (!isOrganizer(meeting, req.user)) throw meetingSync.error(403, 'Only the organizer can change this meeting.');
       const now = meetingSync.istNowString();
       if (meeting.status === status) return null;
-      if (meeting.end_at && meeting.end_at <= now) {
-        throw meetingSync.error(409, meeting.status === 'Scheduled'
-          ? 'Edit the schedule before starting this meeting. Its end time has passed.'
-          : 'This meeting has ended.');
-      }
       if (!meetingSync.open(meeting) ||
           (status === 'Completed' && meeting.status !== 'Active')) {
         throw meetingSync.error(409, 'This action is unavailable for this meeting.');
@@ -1014,9 +1009,6 @@ router.patch('/meetings/:id', meetingEndpoint(async (req, res) => {
     if (!meetingSync.open(meeting)) throw meetingSync.error(409, 'Only scheduled or active meetings can be edited.');
 
     const now = meetingSync.istNowString();
-    if (meeting.status === 'Active' && meeting.end_at && meeting.end_at <= now) {
-      throw meetingSync.error(409, 'This meeting has ended.');
-    }
     const changesStart = body.startAt !== undefined || body.meetingTime !== undefined;
     const changesEnd = body.endAt !== undefined || body.durationMins !== undefined;
     const updates = {};
