@@ -139,6 +139,7 @@ router.get('/', async (req, res) => {
       COALESCE(cc.contact_person,c.contact_person) AS contact_person,COALESCE(cc.phone,c.phone) AS phone,
       COALESCE(cc.email,c.email) AS email,COALESCE(cc.website,c.website) AS website,
       COALESCE(cc.industry,c.industry) AS industry,COALESCE(cc.source_created_at,c.source_created_at) AS received_at,
+      c.logo_url,
       COALESCE(cc.bdop_business_id,c.bdop_business_id) AS bdop_business_id,
       COALESCE(cc.has_logged_in,c.has_logged_in,0) AS has_logged_in,
       COALESCE(cc.has_public_audit,c.has_public_audit,0) AS has_public_audit,
@@ -150,7 +151,9 @@ router.get('/', async (req, res) => {
       cc.client_stage AS canonical_client_stage,cc.lifecycle_status,cc.is_eligible,
       u.full_name AS claimed_by_name,
       (SELECT MAX(a.created_at) FROM bdop_client_activities a WHERE a.workflow_id=w.id) AS last_contact,
-      (SELECT MIN(f.followup_at) FROM bdop_client_followups f WHERE f.workflow_id=w.id AND f.completed_at IS NULL) AS next_followup
+      (SELECT MIN(f.followup_at) FROM bdop_client_followups f WHERE f.workflow_id=w.id AND f.completed_at IS NULL) AS next_followup,
+      (SELECT f.followup_type FROM bdop_client_followups f WHERE f.workflow_id=w.id AND f.completed_at IS NULL ORDER BY f.followup_at ASC LIMIT 1) AS next_followup_type,
+      (SELECT f.followup_reason FROM bdop_client_followups f WHERE f.workflow_id=w.id AND f.completed_at IS NULL ORDER BY f.followup_at ASC LIMIT 1) AS next_followup_reason
       FROM bdop_client_workflows w LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id
       LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id
       LEFT JOIN employee_users u ON u.id=w.claimed_by
@@ -172,14 +175,14 @@ router.get('/dashboard', async (req, res) => {
     const [rows] = await db.query(`SELECT
       COUNT(*) total,
       SUM(w.status='AVAILABLE' AND (cc.id IS NULL OR cc.is_eligible=1)) available,
-      SUM((w.claimed_by=? OR EXISTS (SELECT 1 FROM bdop_client_delegated_access da WHERE da.workflow_id=w.id AND da.employee_id=? AND da.revoked_at IS NULL)) AND DATE(w.claimed_at)=?) mine,
+      SUM(w.claimed_by=? OR EXISTS (SELECT 1 FROM bdop_client_delegated_access da WHERE da.workflow_id=w.id AND da.employee_id=? AND da.revoked_at IS NULL)) mine,
       SUM(w.claimed_by=? AND DATE(w.claimed_at)=?) today,
       SUM(w.status='ONBOARDED' AND DATE(w.onboarded_at)=?) onboarded,
       SUM(w.status IN ('ACCEPTED','ONBOARDED') AND DATE(COALESCE(w.accepted_at,w.onboarded_at))=?) accepted,
       SUM(w.status='REJECTED' AND DATE(w.rejected_at)=?) rejected,
-      (SELECT COUNT(*) FROM bdop_client_followups f JOIN bdop_client_workflows fw ON fw.id=f.workflow_id LEFT JOIN bdop_source_clients fc ON fc.bdop_client_id=fw.bdop_client_id LEFT JOIN bdop_canonical_clients fcc ON fcc.id=fw.canonical_client_id WHERE COALESCE(fcc.is_active,fc.is_active)=1 AND f.completed_at IS NULL AND DATE(f.followup_at)=? ${isAdmin(req) ? '' : 'AND fw.claimed_by=?'}) due
+      SUM(w.status IN ('CLAIMED','FOLLOW_UP') ${isAdmin(req) ? '' : 'AND w.claimed_by=?'}) due
       FROM bdop_client_workflows w LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id
-      WHERE (cc.id IS NOT NULL AND cc.is_active=1) OR (cc.id IS NULL AND c.is_active=1)`, isAdmin(req) ? [uid, uid, selectedDate, uid, selectedDate, selectedDate, selectedDate, selectedDate, selectedDate] : [uid, uid, selectedDate, uid, selectedDate, selectedDate, selectedDate, selectedDate, selectedDate, uid]);
+      WHERE (cc.id IS NOT NULL AND cc.is_active=1) OR (cc.id IS NULL AND c.is_active=1)`, isAdmin(req) ? [uid, uid, uid, selectedDate, selectedDate, selectedDate, selectedDate] : [uid, uid, uid, selectedDate, selectedDate, selectedDate, selectedDate, uid]);
     const [activity] = await db.query(`SELECT a.action,a.created_at,COALESCE(cc.business_name,c.business_name) AS company_name FROM bdop_client_audit a JOIN bdop_client_workflows w ON w.id=a.workflow_id LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id WHERE ${isAdmin(req) ? '' : 'a.employee_id=? AND '}DATE(a.created_at)=? ORDER BY a.created_at DESC LIMIT 5`, isAdmin(req) ? [selectedDate] : [uid, selectedDate]);
     const [followups] = await db.query(`SELECT f.*,COALESCE(cc.business_name,c.business_name) AS company_name FROM bdop_client_followups f JOIN bdop_client_workflows w ON w.id=f.workflow_id LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id WHERE COALESCE(cc.is_active,c.is_active)=1 AND f.completed_at IS NULL ${isAdmin(req) ? '' : 'AND w.claimed_by=?'} AND DATE(f.followup_at)=? ORDER BY f.followup_at ASC LIMIT 6`, isAdmin(req) ? [selectedDate] : [uid, selectedDate]);
     res.json({ success: true, selectedDate, summary: rows[0] || {}, activity, followups });
@@ -243,7 +246,10 @@ router.get('/:id', async (req, res) => {
     const [sourceReferences] = workflow.canonical_client_id
       ? await db.query('SELECT source_type,external_id,source_status,is_active,is_eligible FROM bdop_source_references WHERE canonical_client_id=? ORDER BY source_type,external_id', [workflow.canonical_client_id])
       : [[]];
-    res.json({ success:true, data:{ ...workflow, client, activities, followups, sourceReferences } });
+    // The employee workflow status is supplied at the top level.  Do not show
+    // BDOP's original source status (often PENDING) in the employee detail
+    // panel after Task Manager has accepted or rejected the client.
+    res.json({ success:true, data:{ ...workflow, client: { ...client, bdop_status: null }, activities, followups, sourceReferences } });
   } catch (error) { res.status(500).json({ success:false,message:error.message }); }
 });
 

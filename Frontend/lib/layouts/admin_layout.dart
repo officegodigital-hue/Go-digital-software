@@ -19,6 +19,8 @@ class AdminLayout extends StatefulWidget {
   final String currentRoute;
   final Widget child;
   final Function(String)? onSearch;
+  final bool bodyScrollable;
+  final EdgeInsetsGeometry? bodyPadding;
 
   const AdminLayout({
     super.key,
@@ -26,6 +28,8 @@ class AdminLayout extends StatefulWidget {
     required this.currentRoute,
     required this.child,
     this.onSearch,
+    this.bodyScrollable = true,
+    this.bodyPadding,
   });
 
   @override
@@ -863,18 +867,21 @@ class _AdminLayoutState extends State<AdminLayout>
                               Expanded(
                                 child: LayoutBuilder(
                                   builder: (context, constraints) {
+                                    final body = ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        minHeight: constraints.maxHeight,
+                                      ),
+                                      child: Padding(
+                                      padding: widget.bodyPadding ??
+                                          const EdgeInsets.all(28),
+                                        child: widget.child,
+                                      ),
+                                    );
+                                    if (!widget.bodyScrollable) return body;
                                     return SingleChildScrollView(
                                       physics:
                                           const AlwaysScrollableScrollPhysics(),
-                                      child: ConstrainedBox(
-                                        constraints: BoxConstraints(
-                                          minHeight: constraints.maxHeight,
-                                        ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(28),
-                                          child: widget.child,
-                                        ),
-                                      ),
+                                      child: body,
                                     );
                                   },
                                 ),
