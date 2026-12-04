@@ -602,50 +602,68 @@ class _ProjectsList extends StatelessWidget {
                   ),
                 ],
               ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.22),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final mobile = constraints.maxWidth < 700;
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 12,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: mobile ? constraints.maxWidth : 430,
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.22),
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.terminal_rounded,
+                                color: Colors.white,
+                                size: 26,
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    admin ? 'Tech Projects' : 'Tech Workspace',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    admin
+                                        ? 'Create projects, build the team and choose the in-charge.'
+                                        : 'Your software, UI/UX and security projects — daily tasks, corrections and reviews.',
+                                    maxLines: mobile ? 2 : 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.85),
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    child: const Icon(
-                      Icons.terminal_rounded,
-                      color: Colors.white,
-                      size: 26,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          admin ? 'Tech Projects' : 'Tech Workspace',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          admin
-                              ? 'Create projects, build the team and choose the in-charge.'
-                              : 'Your software, UI/UX and security projects — daily tasks, corrections and reviews.',
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.85),
-                            fontSize: 12.5,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                   if (showQuickWork)
                     FilledButton.icon(
                       style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: _blue),
@@ -694,7 +712,9 @@ class _ProjectsList extends StatelessWidget {
                         style: TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
-                ],
+                    ],
+                  );
+                },
               ),
             ),
             Expanded(
@@ -1817,15 +1837,35 @@ class _WorkspaceNowTab extends StatelessWidget {
                   style: const TextStyle(color: _muted, fontSize: 11.5, fontWeight: FontWeight.w700),
                 ),
               ),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: _miniBoardColumn('To do', ready, const Color(0xFFEFF6FF), _blue)),
-                  const SizedBox(width: 8),
-                  Expanded(child: _miniBoardColumn('In progress', working, const Color(0xFFDCFCE7), _green)),
-                  const SizedBox(width: 8),
-                  Expanded(child: _miniBoardColumn('Review', review, const Color(0xFFEDE9FE), const Color(0xFF6D28D9))),
-                ],
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns = [
+                    _miniBoardColumn('To do', ready, const Color(0xFFEFF6FF), _blue),
+                    _miniBoardColumn('In progress', working, const Color(0xFFDCFCE7), _green),
+                    _miniBoardColumn('Review', review, const Color(0xFFEDE9FE), const Color(0xFF6D28D9)),
+                  ];
+                  if (constraints.maxWidth < 560) {
+                    return Column(
+                      children: [
+                        columns[0],
+                        const SizedBox(height: 8),
+                        columns[1],
+                        const SizedBox(height: 8),
+                        columns[2],
+                      ],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: columns[0]),
+                      const SizedBox(width: 8),
+                      Expanded(child: columns[1]),
+                      const SizedBox(width: 8),
+                      Expanded(child: columns[2]),
+                    ],
+                  );
+                },
               ),
             ],
           ),

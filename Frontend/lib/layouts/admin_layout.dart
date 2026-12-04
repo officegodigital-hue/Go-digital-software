@@ -878,7 +878,9 @@ class _AdminLayoutState extends State<AdminLayout>
                                       ),
                                       child: Padding(
                                       padding: widget.bodyPadding ??
-                                          const EdgeInsets.all(28),
+                                          EdgeInsets.all(
+                                            isSmallMobile ? 12 : (isDesktop ? 28 : 18),
+                                          ),
                                         child: widget.child,
                                       ),
                                     );

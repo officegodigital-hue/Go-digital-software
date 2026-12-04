@@ -19,30 +19,42 @@ class EmployeeLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF4F6FA), // Match admin style
-      body: Row(
-        children: [
-          EmployeeSidebar(
-            selectedMenu: selectedMenu,
-            menuItems: role.menuItems,
-            onMenuTap: onMenuTap,
-          ),
-          Expanded(
-            child: Column(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Keep the full content width on phones. The EmployeeTopbar already
+        // exposes a hamburger button below this breakpoint.
+        final mobile = constraints.maxWidth < 900;
+        final sidebar = EmployeeSidebar(
+          selectedMenu: selectedMenu,
+          menuItems: role.menuItems,
+          onMenuTap: onMenuTap,
+          isMobileDrawer: mobile,
+        );
+        return Scaffold(
+          backgroundColor: const Color(0xFFF4F6FA),
+          drawer: mobile ? sidebar : null,
+          body: SafeArea(
+            child: Row(
               children: [
-                EmployeeTopbar(role: role),
+                if (!mobile) sidebar,
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(28), // Consistent content padding
-                    child: child,
+                  child: Column(
+                    children: [
+                      EmployeeTopbar(role: role),
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.all(mobile ? 12 : 28),
+                          child: child,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
