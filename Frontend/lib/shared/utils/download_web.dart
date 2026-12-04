@@ -12,5 +12,9 @@ void downloadFilePlatform(Uint8List bytes, String fileName, String mimeType) {
   html.AnchorElement(href: url)
     ..setAttribute('download', fileName)
     ..click();
-  html.Url.revokeObjectUrl(url);
+  // Give Chrome time to read the Blob. Revoking the URL immediately can
+  // produce an empty or partially-written download on some browsers.
+  Future<void>.delayed(const Duration(seconds: 1), () {
+    html.Url.revokeObjectUrl(url);
+  });
 }
