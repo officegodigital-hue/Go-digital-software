@@ -138,6 +138,8 @@ flutter:
     - assets/branding/admin/
     - assets/branding/user/
     - assets/branding/go_digital_logo.png
+    - assets/branding/software/
+    - assets/branding/software/zodooo_seal.png
     - assets/report_providers/
 
 
