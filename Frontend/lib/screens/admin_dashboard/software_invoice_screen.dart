@@ -862,33 +862,29 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       );
 
       pw.Widget quotationBankAndSeal() => centredDocumentColumn(
-        pw.Row(
-          crossAxisAlignment: pw.CrossAxisAlignment.end,
+        pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
-            pw.Expanded(
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  text('BANK ACCOUNT DETAILS:', size: 10.4, bold: true),
-                  pw.SizedBox(height: 5),
-                  text(
-                    'NAME: $bankAccountName, BANK: $bankName',
-                    size: 8.8,
-                    bold: true,
-                    color: brandColor,
-                  ),
-                  pw.SizedBox(height: 3),
-                  text(
-                    'A/C NO. $bankAccount, BRANCH: $branch, IFSC: $ifsc',
-                    size: 8.8,
-                    bold: true,
-                    color: brandColor,
-                  ),
-                ],
+            pw.Align(
+              alignment: pw.Alignment.centerRight,
+              child: seal(),
+            ),
+            pw.SizedBox(height: 2),
+            pw.Text(
+              'BANK ACCOUNT DETAILS:',
+              style: pw.TextStyle(
+                fontSize: 10.4,
+                fontWeight: pw.FontWeight.bold,
+                decoration: pw.TextDecoration.underline,
               ),
             ),
-            pw.SizedBox(width: 18),
-            seal(),
+            pw.SizedBox(height: 3),
+            text(
+              'NAME: $bankAccountName, BANK: $bankName, A/C NO. $bankAccount, BRANCH: $branch, IFSC: $ifsc',
+              size: 8.2,
+              bold: true,
+              color: brandColor,
+            ),
           ],
         ),
       );
