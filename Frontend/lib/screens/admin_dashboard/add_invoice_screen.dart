@@ -801,7 +801,9 @@ void _selectClient(Map<String, dynamic> client) {
 
       final pdf = pw.Document();
 
-      const PdfColor blue = PdfColor.fromInt(0xFF0052CC);
+      // Keep the document frame visually consistent: the top bar and footer
+      // use this exact same brand colour.
+      const PdfColor frameBlue = PdfColor.fromInt(0xFF015DC2);
       const PdfColor white = PdfColor.fromInt(0xFFFFFFFF);
       const PdfColor grey = PdfColor.fromInt(0xFFF0F0F0);
       const PdfColor black = PdfColor.fromInt(0xFF000000);
@@ -843,16 +845,21 @@ void _selectClient(Map<String, dynamic> client) {
               crossAxisAlignment: pw.CrossAxisAlignment.stretch,
               children: [
                 pw.Container(
-                  color: blue,
-                  height: 28,
-                  padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  height: 35,
+                  padding: const pw.EdgeInsets.fromLTRB(16, 12, 16, 14),
                   child: pw.Row(
-                    mainAxisAlignment: pw.MainAxisAlignment.end,
                     children: [
-                      pw.Container(width: 10, height: 10, color: white, margin: const pw.EdgeInsets.only(left: 5)),
-                      pw.Container(width: 10, height: 10, color: white, margin: const pw.EdgeInsets.only(left: 5)),
-                      pw.Container(width: 10, height: 10, color: white, margin: const pw.EdgeInsets.only(left: 5)),
-                      pw.Container(width: 10, height: 10, color: white, margin: const pw.EdgeInsets.only(left: 5)),
+                      pw.Expanded(
+                        child: pw.Container(height: 9, color: frameBlue),
+                      ),
+                      pw.SizedBox(width: 8),
+                      pw.Container(width: 10, height: 9, color: frameBlue),
+                      pw.SizedBox(width: 4),
+                      pw.Container(width: 10, height: 9, color: frameBlue),
+                      pw.SizedBox(width: 4),
+                      pw.Container(width: 10, height: 9, color: frameBlue),
+                      pw.SizedBox(width: 4),
+                      pw.Container(width: 20, height: 9, color: frameBlue),
                     ],
                   ),
                 ),
@@ -958,7 +965,9 @@ void _selectClient(Map<String, dynamic> client) {
                             defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
 
                           columnWidths: {
-                            0: const pw.FixedColumnWidth(30),
+                            // Leave enough room for the complete `S.No`
+                            // heading after its table-cell padding.
+                            0: const pw.FixedColumnWidth(40),
                             1: const pw.FlexColumnWidth(2),
                             2: const pw.FixedColumnWidth(40),
                             3: const pw.FixedColumnWidth(60),
@@ -1027,7 +1036,9 @@ void _selectClient(Map<String, dynamic> client) {
                           border: pw.TableBorder.all(color: black, width: 1),
                           columnWidths: {
                             0: const pw.FlexColumnWidth(3),
-                            1: const pw.FixedColumnWidth(125),
+                            // The label spans S.No through Rate. The value
+                            // occupies only the final Amount column.
+                            1: const pw.FixedColumnWidth(65),
                           },
                           children: [
 
@@ -1335,7 +1346,7 @@ void _selectClient(Map<String, dynamic> client) {
           style: pw.TextStyle(
             font: fontBold,
             fontSize: 9.5,
-            color: blue,
+            color: frameBlue,
           ),
         ),
         pw.SizedBox(height: 3),
@@ -1353,7 +1364,7 @@ void _selectClient(Map<String, dynamic> client) {
 
     // FOOTER - immediately after bank details
     pw.Container(
-      color: blue,
+            color: frameBlue,
       width: double.infinity,
       padding: const pw.EdgeInsets.symmetric(
         horizontal: 20,

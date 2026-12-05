@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:godigital_portal/services/authenticated_http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -53,6 +55,9 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
   final _advance = TextEditingController(text: '50');
   bool _saving = false;
   bool _generatingPdf = false;
+  bool _uploadingSop = false;
+  String _sopPdfUrl = '';
+  String _sopPdfName = '';
   String _brandCode = 'GODIGITAL';
   String get _brandName => _brandCode == 'ZODOO' ? 'Zodooo' : 'GoDigital';
   String get _brandLogoAsset => _brandCode == 'ZODOO'
@@ -162,6 +167,8 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
     _address.text = doc['address']?.toString() ?? '';
     _gst.text = doc['gstin']?.toString() ?? '';
     _notes.text = doc['notes']?.toString() ?? '';
+    _sopPdfUrl = doc['sop_pdf_url']?.toString() ?? '';
+    _sopPdfName = doc['sop_pdf_name']?.toString() ?? '';
     try {
       final rawBankDetails = doc['bank_details'];
       final bankDetails = rawBankDetails is Map
@@ -286,6 +293,97 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         () => _invoiceDate.text = DateFormat('dd/MM/yyyy').format(selected),
       );
     }
+  }
+
+  Future<void> _pickSopPdf() async {
+    if (_uploadingSop || widget.readOnly) return;
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['pdf'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+
+    final file = picked.files.single;
+    final bytes = file.bytes;
+    if (bytes == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not read the selected SOP PDF.')),
+        );
+      }
+      return;
+    }
+    if (bytes.length > 25 * 1024 * 1024) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('SOP PDF must be 25 MB or smaller.')),
+        );
+      }
+      return;
+    }
+
+    setState(() => _uploadingSop = true);
+    try {
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse('${ApiConfig.baseUrl}/software-payments/sop'),
+      );
+      request.files.add(
+        http.MultipartFile.fromBytes('file', bytes, filename: file.name),
+      );
+      final response = await http.Response.fromStream(await request.send());
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode >= 300) {
+        throw Exception(body['message']?.toString() ?? 'Could not upload SOP PDF.');
+      }
+      final data = body['data'] as Map<String, dynamic>? ?? const {};
+      if (!mounted) return;
+      setState(() {
+        _sopPdfUrl = data['url']?.toString() ?? '';
+        _sopPdfName = data['name']?.toString() ?? file.name;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('SOP PDF attached. It will be appended after the document pages.'),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingSop = false);
+    }
+  }
+
+  Future<Uint8List> _appendSopPdf(Uint8List documentBytes) async {
+    if (_sopPdfUrl.trim().isEmpty) return documentBytes;
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse('${ApiConfig.baseUrl}/software-payments/merge-sop'),
+    );
+    request.fields['sopPdfUrl'] = _sopPdfUrl;
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        'basePdf',
+        documentBytes,
+        filename: 'software-document.pdf',
+      ),
+    );
+    final response = await http.Response.fromStream(await request.send());
+    if (response.statusCode >= 300) {
+      try {
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        throw Exception(body['message']?.toString() ?? 'Could not append SOP PDF.');
+      } catch (error) {
+        if (error is Exception) rethrow;
+        throw Exception('Could not append SOP PDF.');
+      }
+    }
+    return response.bodyBytes;
   }
 
   Future<void> _generatePdf({bool print = false}) async {
@@ -1185,7 +1283,7 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
 
       final filename =
           'Software_${widget.isQuotation ? 'quotation' : 'invoice'}_$_documentNumber.pdf';
-      final bytes = await pdf.save();
+      final bytes = await _appendSopPdf(await pdf.save());
       if (print) {
         await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename);
       } else {
@@ -1249,6 +1347,8 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
               },
             )
             .toList(),
+        'sopPdfUrl': _sopPdfUrl,
+        'sopPdfName': _sopPdfName,
         'totalAmount': _subtotal,
       };
       final endpoint = widget.isQuotation ? 'quotations' : 'invoices';
@@ -1505,6 +1605,8 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       const SizedBox(height: 20),
       _termsEditor(),
       const SizedBox(height: 20),
+      _sopAttachmentEditor(),
+      const SizedBox(height: 20),
       _card('Invoice note', [
         _field('Note shown below the table', _notes, maxLines: 3),
       ]),
@@ -1617,6 +1719,63 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       icon: const Icon(Icons.add_circle_outline),
       label: const Text('Add term'),
     ),
+  ]);
+
+  Widget _sopAttachmentEditor() => _card('SOP PDF attachment (optional)', [
+    Text(
+      widget.isQuotation
+          ? 'Attach an SOP PDF. It is appended after the two quotation pages when you download or print.'
+          : 'Attach an SOP PDF. It is appended from page 4 after the three invoice pages when you download or print.',
+      style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+    ),
+    const SizedBox(height: 12),
+    if (_sopPdfUrl.isNotEmpty)
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF0FDF4),
+          border: Border.all(color: const Color(0xFF86EFAC)),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.picture_as_pdf_outlined, color: Color(0xFF15803D)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                _sopPdfName.isEmpty ? 'Attached SOP PDF' : _sopPdfName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+            if (!widget.readOnly)
+              TextButton.icon(
+                onPressed: _uploadingSop
+                    ? null
+                    : () => setState(() {
+                        _sopPdfUrl = '';
+                        _sopPdfName = '';
+                      }),
+                icon: const Icon(Icons.close_rounded, size: 18),
+                label: const Text('Remove'),
+              ),
+          ],
+        ),
+      )
+    else if (!widget.readOnly)
+      OutlinedButton.icon(
+        onPressed: _uploadingSop ? null : _pickSopPdf,
+        icon: _uploadingSop
+            ? const SizedBox(
+                width: 17,
+                height: 17,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.attach_file_rounded),
+        label: Text(_uploadingSop ? 'Uploading SOP PDF...' : 'Attach SOP PDF'),
+      ),
   ]);
 
   Widget _lineItems() => _card('Software scope & pricing', [
