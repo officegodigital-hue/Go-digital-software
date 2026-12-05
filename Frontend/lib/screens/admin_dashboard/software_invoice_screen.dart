@@ -56,14 +56,14 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
   String _brandCode = 'GODIGITAL';
   String get _brandName => _brandCode == 'ZODOO' ? 'Zodooo' : 'GoDigital';
   String get _brandLogoAsset => _brandCode == 'ZODOO'
-      ? 'assets/branding/software/zodooo_logo.jpg'
+      ? 'assets/branding/software/zodooo_logo.png'
       : 'assets/branding/software/godigital_invoice_logo.png';
   int get _brandColor => _brandCode == 'ZODOO' ? 0xFF6D28D9 : 0xFF0755A6;
   String get _issuerEmail => _brandCode == 'ZODOO'
       ? 'info.zodooo@gmail.com'
       : 'godigitalmadras@gmail.com';
   String get _issuerWebsite =>
-      _brandCode == 'ZODOO' ? 'zodooo.com' : 'www.godigital.ind.in';
+      _brandCode == 'ZODOO' ? 'www.zodooo.com' : 'www.godigital.ind.in';
   String get _issuerAddress =>
       'No:14, Udaya Suriyan Nagar, Guduvanchery - 603202, Near Olala Cafe';
   String get _documentNumber {
@@ -87,16 +87,17 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
   ];
 
   static const _terms = <String>[
-    'Project development cost covers development and first-time implementation only.',
-    'Yearly project maintenance is charged separately from the development cost.',
-    'The agreed advance must be paid before project work begins.',
-    'The completed working project will be delivered within the agreed project schedule from advance-payment date.',
-    'The balance is due when the agreed Scope of Work milestone is completed.',
-    'The project will not go live until outstanding payment is received.',
-    'Features outside the approved Scope of Work are chargeable as add-ons.',
-    'Domain and hosting renewals are paid by the client.',
-    'Android/iOS membership, SMS, payment gateway, WhatsApp API and third-party API charges are paid separately when required.',
-    'Yearly maintenance is charged at 15% of the total project cost.',
+    'Project development cost only covers development and first-time implementation.',
+    'Yearly project maintenance cost must be covered separately by the client.',
+    '50% of the total project development cost must be paid in advance.',
+    'The completed project will be delivered within the agreed project schedule from the advance-payment date.',
+    'Once a project milestone is completed according to the Scope of Work, the remaining 50% must be paid immediately.',
+    'The project will not go live until the remaining payment is received.',
+    'Any feature not included in the approved Scope of Work is chargeable as an add-on.',
+    'Yearly domain and hosting renewal charges are paid by the client.',
+    'Android and iOS membership fees are excluded.',
+    'SMS, payment gateway, WhatsApp API and other third-party API charges are paid separately by the client when required.',
+    'Yearly maintenance is charged at 20% of the total project cost.',
   ];
   late List<String> _editableTerms = List<String>.of(_terms);
 
@@ -185,6 +186,11 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         _lines.add(
           _SoftwareLine(
             description: item['description']?.toString() ?? '',
+            scopePoints: item['scopePoints'] is List
+                ? (item['scopePoints'] as List)
+                      .map((point) => point.toString())
+                      .toList()
+                : null,
             rate: item['rate']?.toString() ?? '0',
             quantity: item['qty']?.toString() ?? '1',
             taxPercent:
@@ -317,6 +323,21 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         zodoooSeal = pw.MemoryImage(zodoooSealData.buffer.asUint8List());
       }
       final brandColor = PdfColor.fromInt(_brandColor);
+      final brandGradient = pw.LinearGradient(
+        begin: pw.Alignment.centerLeft,
+        end: pw.Alignment.centerRight,
+        colors: _brandCode == 'ZODOO'
+            ? [
+                PdfColor.fromInt(0xFF7C2AE8),
+                PdfColor.fromInt(0xFF4338CA),
+                PdfColor.fromInt(0xFF3B82F6),
+              ]
+            : [
+                PdfColor.fromInt(0xFF064E9F),
+                PdfColor.fromInt(0xFF0755A6),
+                PdfColor.fromInt(0xFF0E7AE6),
+              ],
+      );
       final projectCost = _subtotal;
       final documentLabel = widget.isQuotation ? 'Quotation' : 'Invoice';
       final issuerEmail = _issuerEmail;
@@ -362,7 +383,10 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       // Shared document chrome follows the approved quotation layout: a
       // segmented colour rule at the top and a contact strip above the full
       // company footer. Zodooo uses the same structure in its purple brand.
+      // The reference quotation centres its data tables while keeping header
+      // and footer chrome almost full-page width.
       const documentColumnWidth = 438.0;
+      const pageMargin = pw.EdgeInsets.all(9);
 
       pw.Widget centredDocumentColumn(pw.Widget child) => pw.Center(
         child: pw.SizedBox(width: documentColumnWidth, child: child),
@@ -372,14 +396,26 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         children: [
           pw.Row(
             children: [
-              pw.Expanded(child: pw.Container(height: 9, color: brandColor)),
-              pw.SizedBox(width: 7),
-              ...List<pw.Widget>.generate(
-                4,
-                (_) => pw.Padding(
-                  padding: const pw.EdgeInsets.only(right: 5),
-                  child: pw.Container(width: 9, height: 9, color: brandColor),
+              pw.Expanded(
+                child: pw.Container(
+                  height: 12,
+                  decoration: pw.BoxDecoration(gradient: brandGradient),
                 ),
+              ),
+              pw.SizedBox(width: 7),
+              for (var index = 0; index < 4; index++) ...[
+                pw.Container(
+                  width: 12,
+                  height: 12,
+                  decoration: pw.BoxDecoration(gradient: brandGradient),
+                ),
+                if (index < 3) pw.SizedBox(width: 7),
+              ],
+              pw.SizedBox(width: 9),
+              pw.Container(
+                width: 25,
+                height: 12,
+                decoration: pw.BoxDecoration(gradient: brandGradient),
               ),
             ],
           ),
@@ -387,8 +423,8 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
           pw.Align(
             alignment: pw.Alignment.centerLeft,
             child: pw.SizedBox(
-              width: 195,
-              height: 64,
+              width: _brandCode == 'ZODOO' ? 185 : 155,
+              height: 68,
               child: pw.Image(brandLogo, fit: pw.BoxFit.contain),
             ),
           ),
@@ -399,23 +435,25 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       pw.Widget footer() => pw.Column(
         children: [
           text(
-            'Office. $issuerPhone   |   Email. $issuerEmail   |   Website. $issuerWebsite',
-            size: 8.6,
+            'Office: $issuerPhone   |   Email: $issuerEmail   |   Website: $issuerWebsite',
+            size: 10.5,
             bold: true,
             align: pw.TextAlign.center,
           ),
-          pw.SizedBox(height: 8),
+          pw.SizedBox(height: 9),
           pw.Container(
             width: double.infinity,
-            height: 42,
-            color: brandColor,
+            height: 50,
+            decoration: _brandCode == 'ZODOO'
+                ? pw.BoxDecoration(gradient: brandGradient)
+                : pw.BoxDecoration(color: brandColor),
             padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             child: pw.Column(
               mainAxisAlignment: pw.MainAxisAlignment.center,
               children: [
                 text(
                   issuerName.toUpperCase(),
-                  size: 7.8,
+                  size: 10.0,
                   bold: true,
                   color: PdfColors.white,
                   align: pw.TextAlign.center,
@@ -423,7 +461,7 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
                 pw.SizedBox(height: 2),
                 text(
                   issuerAddress,
-                  size: 7.1,
+                  size: 8.9,
                   color: PdfColors.white,
                   align: pw.TextAlign.center,
                 ),
@@ -434,8 +472,8 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       );
 
       pw.Widget seal() => pw.SizedBox(
-        width: 68,
-        height: 68,
+        width: 76,
+        height: 76,
         child: _brandCode == 'ZODOO'
             ? pw.Image(zodoooSeal!, fit: pw.BoxFit.contain)
             : pw.Image(goDigitalSeal, fit: pw.BoxFit.contain),
@@ -503,12 +541,12 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         ],
       );
 
-      const quotationTextSize = 9.0;
-      const quotationHeaderSize = 8.8;
+      const quotationTextSize = 10.0;
+      const quotationHeaderSize = 9.4;
       double scopeTextSize(String description) {
-        if (description.length > 900) return 6.8;
-        if (description.length > 650) return 7.4;
-        if (description.length > 420) return 8.1;
+        if (description.length > 900) return 7.6;
+        if (description.length > 650) return 8.2;
+        if (description.length > 420) return 9.0;
         return quotationTextSize;
       }
 
@@ -516,20 +554,58 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         (line) => _amount(line.taxPercent.text) > 0,
       );
       final showDiscountColumn = _lines.any((line) => _lineDiscount(line) > 0);
+      final scopeCharacterCount = _lines.fold<int>(
+        0,
+        (total, line) => total + line.pdfDescription.length,
+      );
+      final shortScope = _lines.length == 1 && scopeCharacterCount < 270;
+      final scopeRowHeight = shortScope ? 88.0 : null;
       final scopeColumnWidths = {
-        0: const pw.FixedColumnWidth(28),
+        0: const pw.FixedColumnWidth(34),
         1: const pw.FlexColumnWidth(4.1),
-        2: const pw.FixedColumnWidth(31),
-        3: const pw.FixedColumnWidth(50),
-        if (showTaxColumn) 4: const pw.FixedColumnWidth(38),
+        2: const pw.FixedColumnWidth(36),
+        3: const pw.FixedColumnWidth(58),
+        if (showTaxColumn) 4: const pw.FixedColumnWidth(44),
         if (showDiscountColumn)
-          (showTaxColumn ? 5 : 4): const pw.FixedColumnWidth(49),
+          (showTaxColumn ? 5 : 4): const pw.FixedColumnWidth(55),
         (showTaxColumn
             ? (showDiscountColumn ? 6 : 5)
             : (showDiscountColumn ? 5 : 4)): const pw.FixedColumnWidth(
-          58,
+          70,
         ),
       };
+
+      pw.Widget scopeDescriptionCell(
+        _SoftwareLine line,
+        String description,
+      ) {
+        final featureSize = scopeTextSize(description) > 7.3
+            ? scopeTextSize(description) - 0.3
+            : scopeTextSize(description);
+        return pw.Container(
+          height: scopeRowHeight,
+          padding: const pw.EdgeInsets.all(5),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            mainAxisAlignment: pw.MainAxisAlignment.start,
+            children: [
+              text(
+                clean(line.scopeHeading),
+                bold: true,
+                size: scopeTextSize(description),
+              ),
+              if (line.scopePoints.isNotEmpty) pw.SizedBox(height: 2),
+              ...List<pw.Widget>.generate(
+                line.scopePoints.length,
+                (index) => text(
+                  '${index + 1}. ${line.scopePoints[index]}',
+                  size: featureSize,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
 
       final scopeRows = List<pw.TableRow>.generate(_lines.length, (index) {
         final line = _lines[index];
@@ -539,10 +615,10 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         final taxPercent = _amount(line.taxPercent.text);
         final discount = _lineDiscount(line);
         return pw.TableRow(
-          verticalAlignment: pw.TableCellVerticalAlignment.top,
+          verticalAlignment: pw.TableCellVerticalAlignment.middle,
           children: [
             cell('${index + 1}', align: pw.TextAlign.center),
-            cell(description, bold: true, size: scopeTextSize(description)),
+            scopeDescriptionCell(line, description),
             cell(
               quantity.toStringAsFixed(
                 quantity == quantity.roundToDouble() ? 0 : 2,
@@ -552,7 +628,7 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
             ),
             cell(
               money(rate),
-              align: pw.TextAlign.right,
+              align: pw.TextAlign.center,
               size: quotationTextSize,
             ),
             if (showTaxColumn)
@@ -564,99 +640,113 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
             if (showDiscountColumn)
               cell(
                 money(discount),
-                align: pw.TextAlign.right,
+                align: pw.TextAlign.center,
                 size: quotationTextSize,
               ),
             cell(
               money(_lineTotal(line)),
-              align: pw.TextAlign.right,
+              align: pw.TextAlign.center,
               size: quotationTextSize,
             ),
           ],
         );
       });
 
-      pw.Widget scopeTable() => pw.Table(
-        border: pw.TableBorder.all(width: 0.7),
-        columnWidths: scopeColumnWidths,
+      pw.Widget scopeTable() => pw.Column(
         children: [
-          pw.TableRow(
-            decoration: widget.isQuotation
-                ? null
-                : pw.BoxDecoration(
-                    color: PdfColor.fromInt(
-                      _brandCode == 'ZODOO' ? 0xFFF5F3FF : 0xFFF1F7FF,
-                    ),
-                  ),
+          pw.Table(
+            border: const pw.TableBorder(
+              top: pw.BorderSide(width: 0.7),
+              left: pw.BorderSide(width: 0.7),
+              right: pw.BorderSide(width: 0.7),
+              horizontalInside: pw.BorderSide(width: 0.7),
+              verticalInside: pw.BorderSide(width: 0.7),
+            ),
+            columnWidths: scopeColumnWidths,
             children: [
-              cell(
-                'S No',
-                bold: true,
-                align: pw.TextAlign.center,
-                size: quotationHeaderSize,
+              pw.TableRow(
+                decoration: widget.isQuotation
+                    ? null
+                    : pw.BoxDecoration(
+                        color: PdfColor.fromInt(
+                          _brandCode == 'ZODOO' ? 0xFFF5F3FF : 0xFFF1F7FF,
+                        ),
+                      ),
+                children: [
+                  cell(
+                    'S.No',
+                    bold: true,
+                    align: pw.TextAlign.center,
+                    size: quotationHeaderSize,
+                  ),
+                  cell(
+                    'DESCRIPTIONS',
+                    bold: true,
+                    align: pw.TextAlign.center,
+                    size: quotationHeaderSize,
+                  ),
+                  cell(
+                    'QTY',
+                    bold: true,
+                    align: pw.TextAlign.center,
+                    size: quotationHeaderSize,
+                  ),
+                  cell(
+                    'RATE (INR)',
+                    bold: true,
+                    align: pw.TextAlign.center,
+                    size: quotationHeaderSize,
+                  ),
+                  if (showTaxColumn)
+                    cell(
+                      'TAX %',
+                      bold: true,
+                      align: pw.TextAlign.center,
+                      size: quotationHeaderSize,
+                    ),
+                  if (showDiscountColumn)
+                    cell(
+                      'DISCOUNT',
+                      bold: true,
+                      align: pw.TextAlign.center,
+                      size: quotationHeaderSize,
+                    ),
+                  cell(
+                    'AMOUNT (INR)',
+                    bold: true,
+                    align: pw.TextAlign.center,
+                    size: quotationHeaderSize,
+                  ),
+                ],
               ),
-              cell(
-                'DESCRIPTIONS',
-                bold: true,
-                align: pw.TextAlign.center,
-                size: quotationHeaderSize,
-              ),
-              cell(
-                'QTY',
-                bold: true,
-                align: pw.TextAlign.center,
-                size: quotationHeaderSize,
-              ),
-              cell(
-                'RATE\n(INR)',
-                bold: true,
-                align: pw.TextAlign.center,
-                size: quotationHeaderSize,
-              ),
-              if (showTaxColumn)
-                cell(
-                  'TAX\n%',
-                  bold: true,
-                  align: pw.TextAlign.center,
-                  size: quotationHeaderSize,
-                ),
-              if (showDiscountColumn)
-                cell(
-                  'DISCOUNT',
-                  bold: true,
-                  align: pw.TextAlign.center,
-                  size: quotationHeaderSize,
-                ),
-              cell(
-                'AMOUNT\n(INR)',
-                bold: true,
-                align: pw.TextAlign.center,
-                size: quotationHeaderSize,
-              ),
+              ...scopeRows,
             ],
           ),
-          ...scopeRows,
-          pw.TableRow(
-            decoration: widget.isQuotation
-                ? null
-                : pw.BoxDecoration(color: PdfColor.fromInt(0xFFF8FAFC)),
+          pw.Table(
+            border: pw.TableBorder.all(width: 0.7),
+            columnWidths: const {
+              0: pw.FixedColumnWidth(368),
+              1: pw.FixedColumnWidth(70),
+            },
             children: [
-              pw.SizedBox(),
-              cell(
-                'Total Amount (INR)',
-                bold: true,
-                align: pw.TextAlign.right,
-                size: quotationHeaderSize,
-              ),
-              pw.SizedBox(),
-              pw.SizedBox(),
-              if (showTaxColumn) pw.SizedBox(),
-              if (showDiscountColumn) pw.SizedBox(),
-              cell(
-                money(projectCost),
-                bold: true,
-                align: pw.TextAlign.right,
-                size: quotationHeaderSize,
+              pw.TableRow(
+                decoration: widget.isQuotation
+                    ? null
+                    : pw.BoxDecoration(color: PdfColor.fromInt(0xFFF8FAFC)),
+                children: [
+                  cell(
+                    'Total Amount (INR)',
+                    bold: true,
+                    align: pw.TextAlign.center,
+                    size: quotationHeaderSize,
+                  ),
+                  cell(
+                    money(projectCost),
+                    bold: true,
+                    align: pw.TextAlign.center,
+                    size: quotationHeaderSize,
+                  ),
+                ],
               ),
             ],
           ),
@@ -679,23 +769,38 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
           children: [
             pw.TableRow(
               children: [
-                cell(
+                pw.Container(
+                  height: 40,
+                  alignment: pw.Alignment.center,
+                  padding: const pw.EdgeInsets.all(5),
+                  child: text(
                   issuerName,
                   bold: true,
                   align: pw.TextAlign.center,
                   size: 9.2,
                 ),
-                cell(
+                ),
+                pw.Container(
+                  height: 40,
+                  alignment: pw.Alignment.center,
+                  padding: const pw.EdgeInsets.all(5),
+                  child: text(
                   '$documentLabel No.\n$_documentNumber',
                   bold: true,
                   align: pw.TextAlign.center,
                   size: 8.9,
                 ),
-                cell(
+                ),
+                pw.Container(
+                  height: 40,
+                  alignment: pw.Alignment.center,
+                  padding: const pw.EdgeInsets.all(5),
+                  child: text(
                   '$documentLabel Date\n${clean(_invoiceDate.text)}',
                   bold: true,
                   align: pw.TextAlign.center,
                   size: 8.9,
+                ),
                 ),
               ],
             ),
@@ -721,17 +826,22 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
                       child: pw.Column(
                         crossAxisAlignment: pw.CrossAxisAlignment.start,
                         children: [
-                          text('TO', size: 8.8, bold: true),
-                          pw.SizedBox(height: 10),
-                          text(
-                            clean(_companyName.text, clean(_clientName.text)),
-                            size: 9.4,
-                            bold: true,
+                          text('TO:', size: 8.8, bold: true),
+                          pw.Padding(
+                            padding: const pw.EdgeInsets.only(left: 18),
+                            child: text(
+                              [
+                                clean(
+                                  _companyName.text,
+                                  clean(_clientName.text),
+                                ),
+                                if (_address.text.trim().isNotEmpty)
+                                  _address.text.trim(),
+                              ].join(', '),
+                              size: 9.4,
+                              bold: true,
+                            ),
                           ),
-                          if (_address.text.trim().isNotEmpty) ...[
-                            pw.SizedBox(height: 3),
-                            text(_address.text.trim(), size: 8.4),
-                          ],
                         ],
                       ),
                     ),
@@ -740,7 +850,7 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
               ],
             ),
             scopeTable(),
-            pw.SizedBox(height: 8),
+              pw.SizedBox(height: 7),
             text('Note:', size: 9.3, bold: true),
             pw.SizedBox(height: 3),
             text(
@@ -759,18 +869,18 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  text('Bank Account Details:', size: 10, bold: true),
+                  text('BANK ACCOUNT DETAILS:', size: 10.4, bold: true),
                   pw.SizedBox(height: 5),
                   text(
                     'NAME: $bankAccountName, BANK: $bankName',
-                    size: 8.1,
+                    size: 8.8,
                     bold: true,
                     color: brandColor,
                   ),
                   pw.SizedBox(height: 3),
                   text(
                     'A/C NO. $bankAccount, BRANCH: $branch, IFSC: $ifsc',
-                    size: 8.1,
+                    size: 8.8,
                     bold: true,
                     color: brandColor,
                   ),
@@ -783,15 +893,83 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         ),
       );
 
+      final printableTerms = _editableTerms
+          .map((term) => term.trim())
+          .where((term) => term.isNotEmpty)
+          .toList();
+      final termsCharacterCount = printableTerms.fold<int>(
+        0,
+        (total, term) => total + term.length,
+      );
+      final denseTerms = printableTerms.length > 11 || termsCharacterCount > 1400;
+      final veryDenseTerms =
+          printableTerms.length > 14 || termsCharacterCount > 1850;
+      final termsTextSize = veryDenseTerms
+          ? 7.4
+          : denseTerms
+          ? 8.5
+          : 10.2;
+      final termsBulletSize = veryDenseTerms
+          ? 8.0
+          : denseTerms
+          ? 9.0
+          : 10.8;
+      final termsGap = veryDenseTerms
+          ? 4.0
+          : denseTerms
+          ? 7.0
+          : 0.0;
+      final termsContentHeight = veryDenseTerms
+          ? 440.0
+          : denseTerms
+          ? 415.0
+          : 390.0;
+
+      pw.Widget termsSignatures() => centredDocumentColumn(
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.end,
+          children: [
+            pw.Expanded(child: signatures()),
+            pw.SizedBox(width: 22),
+            seal(),
+          ],
+        ),
+      );
+
+      pw.Widget voucherSignatures() => pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.end,
+        children: [
+          pw.SizedBox(
+            width: 105,
+            child: pw.Column(
+              children: [
+                pw.Divider(thickness: 0.8),
+                text('[Client Sign]', size: 9.5),
+              ],
+            ),
+          ),
+          pw.Spacer(),
+          pw.SizedBox(
+            width: 120,
+            child: pw.Column(
+              children: [
+                pw.Divider(thickness: 0.8),
+                text('[Manager Sign]', size: 9.5),
+              ],
+            ),
+          ),
+        ],
+      );
+
       pdf.addPage(
         pw.Page(
           pageFormat: PdfPageFormat.letter,
-          margin: const pw.EdgeInsets.all(20),
+          margin: pageMargin,
           build: (context) => pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               header(),
-              pw.SizedBox(height: 18),
+              pw.SizedBox(height: 8),
               quotationSummary(),
               quotationRecipientAndScope(),
               pw.Spacer(),
@@ -806,12 +984,12 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       pdf.addPage(
         pw.Page(
           pageFormat: PdfPageFormat.letter,
-          margin: const pw.EdgeInsets.all(20),
+          margin: pageMargin,
           build: (context) => pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               header(),
-              pw.SizedBox(height: 18),
+              pw.SizedBox(height: 6),
               pw.Center(
                 child: text('Terms & Conditions', size: 16, bold: true),
               ),
@@ -823,58 +1001,54 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
                   color: PdfColors.black,
                 ),
               ),
-              pw.SizedBox(height: 22),
-              centredDocumentColumn(
-                pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    ..._editableTerms.map(
-                      (term) => pw.Padding(
-                        padding: const pw.EdgeInsets.only(bottom: 10),
-                        child: pw.Row(
-                          crossAxisAlignment: pw.CrossAxisAlignment.start,
-                          children: [
-                            text('-', size: 10, bold: true),
-                            pw.SizedBox(width: 9),
-                            pw.Expanded(child: text(term, size: 9.5)),
-                          ],
-                        ),
-                      ),
-                    ),
-                    pw.SizedBox(height: 12),
-                    pw.Row(
-                      children: [
-                        pw.Container(
-                          width: 11,
-                          height: 11,
-                          decoration: pw.BoxDecoration(
-                            shape: pw.BoxShape.circle,
-                            border: pw.Border.all(width: 0.75),
+              pw.SizedBox(height: 13),
+              pw.SizedBox(
+                height: termsContentHeight,
+                child: centredDocumentColumn(
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceEvenly,
+                    children: [
+                      ...printableTerms.map(
+                        (term) => pw.Padding(
+                          padding: pw.EdgeInsets.only(bottom: termsGap),
+                          child: pw.Row(
+                            crossAxisAlignment: pw.CrossAxisAlignment.start,
+                            children: [
+                              text('>', size: termsBulletSize, bold: true),
+                              pw.SizedBox(width: 9),
+                              pw.Expanded(
+                                child: text(term, size: termsTextSize),
+                              ),
+                            ],
                           ),
                         ),
-                        pw.SizedBox(width: 8),
-                        text(
-                          'Accepted all above terms and conditions.',
-                          size: 9.5,
-                          bold: true,
-                        ),
-                      ],
-                    ),
-                  ],
+                      ),
+                      pw.Row(
+                        children: [
+                          pw.Container(
+                            width: 11,
+                            height: 11,
+                            decoration: pw.BoxDecoration(
+                              shape: pw.BoxShape.circle,
+                              border: pw.Border.all(width: 0.75),
+                            ),
+                          ),
+                          pw.SizedBox(width: 8),
+                          text(
+                            'Accepted all above terms and conditions.',
+                            size: termsTextSize,
+                            bold: true,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
               pw.Spacer(),
-              centredDocumentColumn(
-                pw.Row(
-                  crossAxisAlignment: pw.CrossAxisAlignment.end,
-                  children: [
-                    pw.Expanded(child: signatures()),
-                    pw.SizedBox(width: 22),
-                    seal(),
-                  ],
-                ),
-              ),
-              pw.SizedBox(height: 20),
+              termsSignatures(),
+              pw.SizedBox(height: 8),
               footer(),
             ],
           ),
@@ -907,78 +1081,68 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         pdf.addPage(
           pw.Page(
             pageFormat: PdfPageFormat.letter,
-            margin: const pw.EdgeInsets.all(20),
+            margin: pageMargin,
             build: (context) => pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
                 header(),
-                pw.SizedBox(height: 16),
-                text('PAYMENT TERMS', size: 15, bold: true),
-                pw.SizedBox(height: 4),
-                pw.Container(width: 130, height: 1, color: PdfColors.black),
-                pw.SizedBox(height: 18),
-                pw.Table(
-                  border: pw.TableBorder.all(width: 0.7),
-                  columnWidths: const {
-                    0: pw.FixedColumnWidth(36),
-                    1: pw.FlexColumnWidth(3.2),
-                    2: pw.FixedColumnWidth(82),
-                    3: pw.FixedColumnWidth(88),
-                  },
-                  children: [
-                    pw.TableRow(
-                      decoration: pw.BoxDecoration(
-                        color: PdfColor.fromInt(
-                          _brandCode == 'ZODOO' ? 0xFFF5F3FF : 0xFFF1F7FF,
+                pw.SizedBox(height: 88),
+                centredDocumentColumn(
+                  pw.Column(
+                    children: [
+                      pw.Container(
+                        width: double.infinity,
+                        height: 21,
+                        alignment: pw.Alignment.center,
+                        decoration: pw.BoxDecoration(
+                          color: PdfColor.fromInt(0xFFA3A3A3),
+                          border: pw.Border.all(width: 0.8),
+                        ),
+                        child: text(
+                          'PAYMENT TERMS',
+                          size: 10.5,
+                          bold: true,
+                          color: PdfColors.white,
+                          align: pw.TextAlign.center,
                         ),
                       ),
-                      children: [
-                        cell('S No', bold: true, align: pw.TextAlign.center),
-                        cell(
-                          'PAYMENT MILESTONE',
-                          bold: true,
-                          align: pw.TextAlign.center,
-                        ),
-                        cell(
-                          'PERCENTAGE',
-                          bold: true,
-                          align: pw.TextAlign.center,
-                        ),
-                        cell(
-                          'AMOUNT (INR)',
-                          bold: true,
-                          align: pw.TextAlign.center,
-                        ),
-                      ],
-                    ),
-                    ...paymentRows,
-                    pw.TableRow(
-                      decoration: pw.BoxDecoration(
-                        color: PdfColor.fromInt(0xFFF8FAFC),
+                      pw.Table(
+                        border: pw.TableBorder.all(width: 0.7),
+                        columnWidths: const {
+                          0: pw.FixedColumnWidth(48),
+                          1: pw.FlexColumnWidth(3.2),
+                          2: pw.FixedColumnWidth(80),
+                          3: pw.FixedColumnWidth(90),
+                        },
+                        children: [
+                          pw.TableRow(
+                            children: [
+                              cell('TERM', bold: true, align: pw.TextAlign.center),
+                              cell(
+                                'DESCRIPTION',
+                                bold: true,
+                                align: pw.TextAlign.center,
+                              ),
+                              cell(
+                                'PERCENTAGE',
+                                bold: true,
+                                align: pw.TextAlign.center,
+                              ),
+                              cell('AMOUNT', bold: true, align: pw.TextAlign.center),
+                            ],
+                          ),
+                          ...paymentRows,
+                        ],
                       ),
-                      children: [
-                        pw.SizedBox(),
-                        cell('Total', bold: true, align: pw.TextAlign.right),
-                        cell(
-                          '${_milestones.fold<double>(0, (sum, item) => sum + _amount(item.percent.text)).toStringAsFixed(0)}%',
-                          bold: true,
-                          align: pw.TextAlign.center,
-                        ),
-                        cell(
-                          money(projectCost),
-                          bold: true,
-                          align: pw.TextAlign.right,
-                        ),
-                      ],
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-                pw.SizedBox(height: 32),
+                pw.SizedBox(height: 34),
                 centredDocumentColumn(
                   pw.Column(
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
-                      text('Advance Payment Voucher', size: 12, bold: true),
+                      text('Advance Payment Voucher', size: 15, bold: true),
                       pw.SizedBox(height: 3),
                       pw.Container(
                         width: 162,
@@ -1010,12 +1174,12 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
                 pw.Row(
                   crossAxisAlignment: pw.CrossAxisAlignment.end,
                   children: [
-                    pw.Expanded(child: signatures(voucher: true)),
+                    pw.Expanded(child: voucherSignatures()),
                     pw.SizedBox(width: 22),
                     seal(),
                   ],
                 ),
-                pw.SizedBox(height: 20),
+                pw.SizedBox(height: 12),
                 footer(),
               ],
             ),
@@ -1069,7 +1233,8 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         'items': _lines
             .map(
               (line) => {
-                'description': line.pdfDescription,
+                'description': line.scopeHeading,
+                'scopePoints': line.scopePoints,
                 'qty': _amount(line.quantity.text),
                 'rate': _amount(line.rate.text),
                 'taxPercent': _amount(line.taxPercent.text),
@@ -2293,6 +2458,7 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
 class _SoftwareLine {
   _SoftwareLine({
     String description = '',
+    List<String>? scopePoints,
     String rate = '0',
     String quantity = '1',
     String taxPercent = '0',
@@ -2302,20 +2468,43 @@ class _SoftwareLine {
        quantity = TextEditingController(text: quantity),
        taxPercent = TextEditingController(text: taxPercent),
        discount = TextEditingController(text: discount),
-       subRows = [TextEditingController()];
+       subRows = scopePoints == null || scopePoints.isEmpty
+           ? [TextEditingController()]
+           : scopePoints
+                 .map((point) => TextEditingController(text: point))
+                 .toList();
   final TextEditingController description;
   final TextEditingController rate;
   final TextEditingController quantity;
   final TextEditingController taxPercent;
   final TextEditingController discount;
   final List<TextEditingController> subRows;
-  String get pdfDescription {
-    final points = subRows
+  List<String> get scopePoints {
+    final enteredPoints = subRows
         .map((row) => row.text.trim())
         .where((text) => text.isNotEmpty)
         .toList();
-    if (points.isEmpty) return description.text;
-    return '${description.text}\n${List.generate(points.length, (index) => '${index + 1}. ${points[index]}').join('\n')}';
+    if (enteredPoints.isNotEmpty) return enteredPoints;
+
+    return RegExp(r'(?:^|\n)\s*\d+\.\s*([^\n]+)')
+        .allMatches(description.text)
+        .map((match) => match.group(1)?.trim() ?? '')
+        .where((point) => point.isNotEmpty)
+        .toList();
+  }
+
+  String get scopeHeading {
+    final rawDescription = description.text.trim();
+    final firstPoint = RegExp(r'\r?\n\s*1\.\s*').firstMatch(rawDescription);
+    return firstPoint == null
+        ? rawDescription
+        : rawDescription.substring(0, firstPoint.start).trim();
+  }
+
+  String get pdfDescription {
+    final points = scopePoints;
+    if (points.isEmpty) return scopeHeading;
+    return '$scopeHeading\n${List.generate(points.length, (index) => '${index + 1}. ${points[index]}').join('\n')}';
   }
 
   void dispose() {
