@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:godigital_portal/services/authenticated_http.dart' as http;
 import 'package:godigital_portal/services/api_config.dart';
 import 'package:godigital_portal/services/auth_service.dart';
@@ -92,6 +93,18 @@ class _SoftwarePaymentsHubState extends State<SoftwarePaymentsHub> {
       ),
     );
     if (response.statusCode < 300) {
+      final created = Map<String, dynamic>.from(quotation)
+        ..['id'] = body['data']['id']
+        ..['invoice_no'] = body['data']['number']
+        ..['invoice_date'] = DateFormat('dd/MM/yyyy').format(DateTime.now())
+        ..['status'] = 'DRAFT';
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) =>
+              SoftwareInvoiceScreen(isQuotation: false, document: created),
+        ),
+      );
+      if (!mounted) return;
       setState(() => _page = 'invoices');
       _load();
     }
@@ -243,7 +256,9 @@ class _SoftwarePaymentsHubState extends State<SoftwarePaymentsHub> {
       foregroundColor: _page == page ? Colors.white : const Color(0xFF0755A6),
       backgroundColor: _page == page ? const Color(0xFF0755A6) : Colors.white,
       side: BorderSide(
-        color: _page == page ? const Color(0xFF0755A6) : const Color(0xFFD5E2F1),
+        color: _page == page
+            ? const Color(0xFF0755A6)
+            : const Color(0xFFD5E2F1),
       ),
       shape: const StadiumBorder(),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -259,8 +274,11 @@ class _SoftwarePaymentsHubState extends State<SoftwarePaymentsHub> {
           backgroundColor: const Color(0xFF0755A6),
           foregroundColor: Colors.white,
           shape: const StadiumBorder(),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          textStyle: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       );
   Widget _home() => Column(
@@ -317,90 +335,95 @@ class _SoftwarePaymentsHubState extends State<SoftwarePaymentsHub> {
   );
 
   Widget _salesHero() => Container(
-        width: double.infinity,
-        height: 100,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: [Color(0xFF082B69), Color(0xFF0757C6), Color(0xFF0877E9)],
+    width: double.infinity,
+    height: 100,
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      gradient: const LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [Color(0xFF082B69), Color(0xFF0757C6), Color(0xFF0877E9)],
+      ),
+      borderRadius: BorderRadius.circular(16),
+      boxShadow: [
+        BoxShadow(
+          color: const Color(0xFF0757C6).withValues(alpha: .18),
+          blurRadius: 18,
+          offset: const Offset(0, 7),
+        ),
+      ],
+    ),
+    child: Stack(
+      children: [
+        Positioned(
+          right: 350,
+          top: -82,
+          child: Transform.rotate(
+            angle: -.46,
+            child: Container(
+              width: 310,
+              height: 185,
+              decoration: BoxDecoration(
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: .13),
+                  width: 1.2,
+                ),
+                borderRadius: BorderRadius.circular(80),
+              ),
+            ),
           ),
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF0757C6).withValues(alpha: .18),
-              blurRadius: 18,
-              offset: const Offset(0, 7),
-            ),
-          ],
         ),
-        child: Stack(
-          children: [
-            Positioned(
-              right: 350,
-              top: -82,
-              child: Transform.rotate(
-                angle: -.46,
-                child: Container(
-                  width: 310,
-                  height: 185,
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: .13),
-                      width: 1.2,
+        Positioned(
+          right: -44,
+          bottom: -88,
+          child: Container(
+            width: 230,
+            height: 160,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: .06),
+              borderRadius: BorderRadius.circular(120),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 27, vertical: 20),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Software sales workspace',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 25,
+                        height: 1,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
-                    borderRadius: BorderRadius.circular(80),
-                  ),
+                    SizedBox(height: 8),
+                    Text(
+                      'Create, track and convert company-branded quotations and invoices in one workspace.',
+                      style: TextStyle(
+                        color: Color(0xFFE2F0FF),
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-            Positioned(
-              right: -44,
-              bottom: -88,
-              child: Container(
-                width: 230,
-                height: 160,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: .06),
-                  borderRadius: BorderRadius.circular(120),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 27, vertical: 20),
-              child: Row(children: [
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Software sales workspace',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 25,
-                          height: 1,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      SizedBox(height: 8),
-                      Text(
-                        'Create, track and convert company-branded quotations and invoices in one workspace.',
-                        style: TextStyle(color: Color(0xFFE2F0FF), fontSize: 12.5),
-                      ),
-                    ],
-                  ),
-                ),
-                _heroBrand(_goDigitalLogo, 'GoDigital'),
-                const SizedBox(width: 14),
-                Container(width: 1, height: 40, color: Colors.white54),
-                const SizedBox(width: 14),
-                _heroBrand(_zodoooLogo, 'Zodooo', purple: true),
-              ]),
-            ),
-          ],
+              _heroBrand(_goDigitalLogo, 'GoDigital'),
+              const SizedBox(width: 14),
+              Container(width: 1, height: 40, color: Colors.white54),
+              const SizedBox(width: 14),
+              _heroBrand(_zodoooLogo, 'Zodooo', purple: true),
+            ],
+          ),
         ),
-      );
+      ],
+    ),
+  );
   Widget _heroBrand(String asset, String name, {bool purple = false}) =>
       Container(
         height: 52,
@@ -440,30 +463,32 @@ class _SoftwarePaymentsHubState extends State<SoftwarePaymentsHub> {
     Color accent,
     double width,
   ) => Container(
-        width: width,
-        height: 92,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(colors: colors),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: accent.withValues(alpha: .20)),
-        ),
-        child: Stack(children: [
-          Positioned(
-            right: -26,
-            bottom: -42,
-            child: Container(
-              width: 150,
-              height: 88,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: .10),
-                borderRadius: BorderRadius.circular(80),
-              ),
+    width: width,
+    height: 92,
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      gradient: LinearGradient(colors: colors),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: accent.withValues(alpha: .20)),
+    ),
+    child: Stack(
+      children: [
+        Positioned(
+          right: -26,
+          bottom: -42,
+          child: Container(
+            width: 150,
+            height: 88,
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: .10),
+              borderRadius: BorderRadius.circular(80),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 15),
-            child: Row(children: [
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 15),
+          child: Row(
+            children: [
               Container(
                 width: 42,
                 height: 42,
@@ -498,10 +523,12 @@ class _SoftwarePaymentsHubState extends State<SoftwarePaymentsHub> {
                   ),
                 ],
               ),
-            ]),
+            ],
           ),
-        ]),
-      );
+        ),
+      ],
+    ),
+  );
   List<Map<String, dynamic>> _filtered(List<Map<String, dynamic>> rows) =>
       _brandFilter == 'ALL'
       ? rows
@@ -523,7 +550,13 @@ class _SoftwarePaymentsHubState extends State<SoftwarePaymentsHub> {
       children: [
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 2),
-          child: Text('Company', style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF34435C))),
+          child: Text(
+            'Company',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF34435C),
+            ),
+          ),
         ),
         _filterChip('All software', 'ALL', Icons.apps_rounded),
         _filterChip('GoDigital', 'GODIGITAL', Icons.developer_mode_rounded),
@@ -548,24 +581,29 @@ class _SoftwarePaymentsHubState extends State<SoftwarePaymentsHub> {
           decoration: BoxDecoration(
             color: selected ? color : Colors.white,
             borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: selected ? color : color.withValues(alpha: .80)),
+            border: Border.all(
+              color: selected ? color : color.withValues(alpha: .80),
+            ),
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(
-              selected ? Icons.check_circle_rounded : icon,
-              size: 16,
-              color: selected ? Colors.white : color,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                selected ? Icons.check_circle_rounded : icon,
+                size: 16,
                 color: selected ? Colors.white : color,
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
               ),
-            ),
-          ]),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  color: selected ? Colors.white : color,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -743,6 +781,28 @@ class _SoftwarePaymentsHubState extends State<SoftwarePaymentsHub> {
           spacing: 8,
           runSpacing: 8,
           children: [
+            if (quotation)
+              SizedBox(
+                width: width,
+                child: FilledButton.icon(
+                  onPressed: () => _convert(row),
+                  icon: Icon(
+                    status.toUpperCase() == 'CONVERTED'
+                        ? Icons.receipt_long_outlined
+                        : Icons.swap_horiz_rounded,
+                    size: 17,
+                  ),
+                  label: Text(
+                    status.toUpperCase() == 'CONVERTED'
+                        ? 'Open linked invoice'
+                        : 'Convert to invoice',
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF6D28D9),
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+              ),
             SizedBox(
               width: width,
               child: FilledButton.icon(
@@ -1070,9 +1130,7 @@ class _SoftwarePaymentsHubState extends State<SoftwarePaymentsHub> {
   Widget _statusPill(String text) {
     final normalized = text.toUpperCase();
     final converted = normalized == 'CONVERTED' || normalized == 'PAID';
-    final color = converted
-        ? const Color(0xFF16803D)
-        : const Color(0xFF475569);
+    final color = converted ? const Color(0xFF16803D) : const Color(0xFF475569);
     final background = converted
         ? const Color(0xFFD9FBE7)
         : const Color(0xFFF1F5F9);

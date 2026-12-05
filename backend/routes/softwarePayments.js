@@ -12,7 +12,7 @@ async function ensureTables() {
         brand_code VARCHAR(20) NOT NULL DEFAULT 'GODIGITAL',
         client_name VARCHAR(160) NOT NULL, company_name VARCHAR(160) DEFAULT '', address TEXT,
         gstin VARCHAR(40) DEFAULT '', quotation_date VARCHAR(20) NOT NULL, items LONGTEXT NOT NULL,
-        notes TEXT, terms LONGTEXT, total_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+        notes TEXT, terms LONGTEXT, bank_details LONGTEXT, total_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
         status VARCHAR(20) NOT NULL DEFAULT 'DRAFT', linked_invoice_id INT NULL,
         linked_invoice_no VARCHAR(60) DEFAULT '', created_by INT NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -22,7 +22,7 @@ async function ensureTables() {
         brand_code VARCHAR(20) NOT NULL DEFAULT 'GODIGITAL',
         quotation_id INT NULL, quotation_no VARCHAR(60) DEFAULT '', client_name VARCHAR(160) NOT NULL,
         company_name VARCHAR(160) DEFAULT '', address TEXT, gstin VARCHAR(40) DEFAULT '', invoice_date VARCHAR(20) NOT NULL,
-        items LONGTEXT NOT NULL, payment_terms LONGTEXT, notes TEXT, terms LONGTEXT,
+        items LONGTEXT NOT NULL, payment_terms LONGTEXT, notes TEXT, terms LONGTEXT, bank_details LONGTEXT,
         total_amount DECIMAL(14,2) NOT NULL DEFAULT 0, status VARCHAR(20) NOT NULL DEFAULT 'DRAFT',
         created_by INT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       )`),
@@ -35,6 +35,10 @@ async function ensureTables() {
     const [columns] = await db.query(`SHOW COLUMNS FROM ${table} LIKE 'brand_code'`);
     if (columns.length === 0) {
       await db.query(`ALTER TABLE ${table} ADD COLUMN brand_code VARCHAR(20) NOT NULL DEFAULT 'GODIGITAL' AFTER ${table === 'software_quotations' ? 'quotation_no' : 'invoice_no'}`);
+    }
+    const [bankDetailsColumn] = await db.query(`SHOW COLUMNS FROM ${table} LIKE 'bank_details'`);
+    if (bankDetailsColumn.length === 0) {
+      await db.query(`ALTER TABLE ${table} ADD COLUMN bank_details LONGTEXT NULL AFTER terms`);
     }
   }
 }
@@ -71,12 +75,20 @@ async function nextNumber(connection, kind, brandCode) {
   return `${numberPrefix}${String(Math.max(sequence + 1, 601)).padStart(3, '0')}`;
 }
 function cleanDocument(body) {
+  const bank = body.bankDetails && typeof body.bankDetails === 'object' ? body.bankDetails : {};
   return {
     brandCode: brandFrom(body.brandCode),
     clientName: String(body.clientName || '').trim(), companyName: String(body.companyName || '').trim(),
     address: String(body.address || '').trim(), gstin: String(body.gstin || '').trim(), date: String(body.date || '').trim(),
     items: Array.isArray(body.items) ? body.items : [], notes: String(body.notes || ''),
     terms: Array.isArray(body.terms) ? body.terms : [], paymentTerms: Array.isArray(body.paymentTerms) ? body.paymentTerms : [],
+    bankDetails: {
+      accountName: String(bank.accountName || 'GO DIGITAL').trim(),
+      bankName: String(bank.bankName || 'IDFC FIRST BANK').trim(),
+      accountNumber: String(bank.accountNumber || '10075087276').trim(),
+      branch: String(bank.branch || 'KILPAUK').trim(),
+      ifsc: String(bank.ifsc || 'IDFB0080121').trim(),
+    },
     total: Number(body.totalAmount || 0),
   };
 }
@@ -109,7 +121,24 @@ router.delete('/:kind/:id', async (req, res) => {
 router.put('/:kind/:id', async (req, res) => {
   const isQuotation = req.params.kind === 'quotations'; const doc = cleanDocument(req.body);
   if (!isQuotation && req.params.kind !== 'invoices') return res.status(404).json({ success: false, message: 'Document type not found.' });
-  try { await ensureTables(); const table = isQuotation ? 'software_quotations' : 'software_invoices'; const dateColumn = isQuotation ? 'quotation_date' : 'invoice_date'; const [result] = await db.query(`UPDATE ${table} SET brand_code=?, client_name=?, company_name=?, address=?, gstin=?, ${dateColumn}=?, items=?, notes=?, terms=?, total_amount=? WHERE id=?`, [doc.brandCode || 'GODIGITAL', doc.clientName, doc.companyName, doc.address, doc.gstin, doc.date, JSON.stringify(doc.items), doc.notes, JSON.stringify(doc.terms), doc.total, req.params.id]); return result.affectedRows ? res.json({ success: true, data: { id: req.params.id } }) : res.status(404).json({ success: false, message: 'Document not found.' }); }
+  try {
+    await ensureTables();
+    const table = isQuotation ? 'software_quotations' : 'software_invoices';
+    const dateColumn = isQuotation ? 'quotation_date' : 'invoice_date';
+    const paymentTermsSet = isQuotation ? '' : ', payment_terms=?';
+    const values = [
+      doc.brandCode || 'GODIGITAL', doc.clientName, doc.companyName,
+      doc.address, doc.gstin, doc.date, JSON.stringify(doc.items), doc.notes,
+      JSON.stringify(doc.terms),
+      ...(!isQuotation ? [JSON.stringify(doc.paymentTerms)] : []),
+      JSON.stringify(doc.bankDetails), doc.total, req.params.id,
+    ];
+    const [result] = await db.query(
+      `UPDATE ${table} SET brand_code=?, client_name=?, company_name=?, address=?, gstin=?, ${dateColumn}=?, items=?, notes=?, terms=?${paymentTermsSet}, bank_details=?, total_amount=? WHERE id=?`,
+      values,
+    );
+    return result.affectedRows ? res.json({ success: true, data: { id: req.params.id } }) : res.status(404).json({ success: false, message: 'Document not found.' });
+  }
   catch (error) { return res.status(500).json({ success: false, message: error.message }); }
 });
 router.post('/quotations', async (req, res) => {
@@ -117,8 +146,8 @@ router.post('/quotations', async (req, res) => {
   if (!doc.brandCode || !doc.clientName || doc.items.length === 0) return res.status(400).json({ success: false, message: 'Company, client name and at least one scope row are required.' });
   let connection;
   try { await ensureTables(); connection = await db.getConnection(); await connection.beginTransaction(); const number = await nextNumber(connection, 'quotation', doc.brandCode); const [result] = await connection.query(
-    'INSERT INTO software_quotations (quotation_no,brand_code,client_name,company_name,address,gstin,quotation_date,items,notes,terms,total_amount,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-    [number, doc.brandCode, doc.clientName, doc.companyName, doc.address, doc.gstin, doc.date, JSON.stringify(doc.items), doc.notes, JSON.stringify(doc.terms), doc.total, req.user.id]);
+    'INSERT INTO software_quotations (quotation_no,brand_code,client_name,company_name,address,gstin,quotation_date,items,notes,terms,bank_details,total_amount,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    [number, doc.brandCode, doc.clientName, doc.companyName, doc.address, doc.gstin, doc.date, JSON.stringify(doc.items), doc.notes, JSON.stringify(doc.terms), JSON.stringify(doc.bankDetails), doc.total, req.user.id]);
     await connection.commit(); return res.status(201).json({ success: true, data: { id: result.insertId, number } });
   } catch (error) { if (connection) await connection.rollback(); return res.status(500).json({ success: false, message: error.message }); } finally { connection?.release(); }
 });
@@ -127,8 +156,8 @@ router.post('/invoices', async (req, res) => {
   if (!doc.brandCode || !doc.clientName || doc.items.length === 0) return res.status(400).json({ success: false, message: 'Company, client name and at least one scope row are required.' });
   let connection;
   try { await ensureTables(); connection = await db.getConnection(); await connection.beginTransaction(); const number = await nextNumber(connection, 'invoice', doc.brandCode); const [result] = await connection.query(
-    'INSERT INTO software_invoices (invoice_no,brand_code,quotation_id,quotation_no,client_name,company_name,address,gstin,invoice_date,items,payment_terms,notes,terms,total_amount,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    [number, doc.brandCode, req.body.quotationId || null, req.body.quotationNo || '', doc.clientName, doc.companyName, doc.address, doc.gstin, doc.date, JSON.stringify(doc.items), JSON.stringify(doc.paymentTerms), doc.notes, JSON.stringify(doc.terms), doc.total, req.user.id]);
+    'INSERT INTO software_invoices (invoice_no,brand_code,quotation_id,quotation_no,client_name,company_name,address,gstin,invoice_date,items,payment_terms,notes,terms,bank_details,total_amount,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    [number, doc.brandCode, req.body.quotationId || null, req.body.quotationNo || '', doc.clientName, doc.companyName, doc.address, doc.gstin, doc.date, JSON.stringify(doc.items), JSON.stringify(doc.paymentTerms), doc.notes, JSON.stringify(doc.terms), JSON.stringify(doc.bankDetails), doc.total, req.user.id]);
     await connection.commit(); return res.status(201).json({ success: true, data: { id: result.insertId, number } });
   } catch (error) { if (connection) await connection.rollback(); return res.status(500).json({ success: false, message: error.message }); } finally { connection?.release(); }
 });
@@ -140,8 +169,8 @@ router.post('/quotations/:id/convert', async (req, res) => {
     if (quotation.linked_invoice_id) { await connection.rollback(); connection.release(); return res.json({ success: true, data: { id: quotation.linked_invoice_id, number: quotation.linked_invoice_no, alreadyExists: true } }); }
     const brandCode = brandFrom(quotation.brand_code) || 'GODIGITAL';
     const number = await nextNumber(connection, 'invoice', brandCode);
-    const [result] = await connection.query('INSERT INTO software_invoices (invoice_no,brand_code,quotation_id,quotation_no,client_name,company_name,address,gstin,invoice_date,items,payment_terms,notes,terms,total_amount,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [number, brandCode, quotation.id, quotation.quotation_no, quotation.client_name, quotation.company_name, quotation.address, quotation.gstin, new Date().toLocaleDateString('en-GB'), quotation.items, JSON.stringify(req.body.paymentTerms || []), quotation.notes, quotation.terms, quotation.total_amount, req.user.id]);
+    const [result] = await connection.query('INSERT INTO software_invoices (invoice_no,brand_code,quotation_id,quotation_no,client_name,company_name,address,gstin,invoice_date,items,payment_terms,notes,terms,bank_details,total_amount,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [number, brandCode, quotation.id, quotation.quotation_no, quotation.client_name, quotation.company_name, quotation.address, quotation.gstin, new Date().toLocaleDateString('en-GB'), quotation.items, JSON.stringify(req.body.paymentTerms || []), quotation.notes, quotation.terms, quotation.bank_details, quotation.total_amount, req.user.id]);
     await connection.query("UPDATE software_quotations SET status = 'CONVERTED', linked_invoice_id = ?, linked_invoice_no = ? WHERE id = ?", [result.insertId, number, quotation.id]);
     await connection.commit(); connection.release(); return res.status(201).json({ success: true, data: { id: result.insertId, number } });
   } catch (error) { return res.status(500).json({ success: false, message: error.message }); }
