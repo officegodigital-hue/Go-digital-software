@@ -611,6 +611,9 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
   final Map<String, String> notes = {};
   final Map<String, String> coverEdits = {};
   final Set<XFile> manuallyAssignedImages = <XFile>{};
+  // Explains why each screenshot was assigned (for example, the active
+  // browser URL), so users can confirm multi-tab screenshots easily.
+  final Map<XFile, String> _detectionHints = <XFile, String>{};
   // Table dashboard pages start with one row. Employees add further rows only
   // when they need them; the template itself allows up to six.
   final Map<String, int> visibleTableRows = {};
@@ -621,6 +624,10 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
   int? _reportDraftId;
   String? _templateFieldsError;
   bool review = false, extracting = false;
+  // Provider detection is a distinct step. Once it succeeds, keep the user on
+  // the upload page so they can verify the assigned provider before opening
+  // Preview/Edit; the next button then only navigates and never re-runs OCR.
+  bool _providersDetected = false;
   // Preview/Edit view mode: false = form fields, true = the rendered PPTX template.
   bool _templateView = true;
   Future<List<Map<String, dynamic>>>? _templatePreviewFuture;
@@ -731,8 +738,11 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
     setState(() {
       final items = uploads[provider];
       if (items == null || index < 0 || index >= items.length) return;
-      manuallyAssignedImages.remove(items.removeAt(index));
+      final removed = items.removeAt(index);
+      manuallyAssignedImages.remove(removed);
+      _detectionHints.remove(removed);
       if (items.isEmpty) uploads.remove(provider);
+      _providersDetected = false;
     });
   }
 
@@ -799,8 +809,10 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
       final items = uploads[provider];
       if (items == null || index < 0 || index >= items.length) return;
       final wasManuallyAssigned = manuallyAssignedImages.remove(items[index]);
+      _detectionHints.remove(items[index]);
       items[index] = file;
       if (wasManuallyAssigned) manuallyAssignedImages.add(file);
+      _providersDetected = false;
     });
   }
 
@@ -823,6 +835,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
       );
       if (manual) {
         manuallyAssignedImages.add(image);
+        _providersDetected = false;
       } else {
         manuallyAssignedImages.remove(image);
       }
@@ -947,11 +960,17 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
     }
     if (accepted.isNotEmpty)
       setState(
-        () => uploads.update(
-          provider,
-          (items) => [...items, ...accepted],
-          ifAbsent: () => accepted,
-        ),
+        () {
+          uploads.update(
+            provider,
+            (items) => [...items, ...accepted],
+            ifAbsent: () => accepted,
+          );
+          _providersDetected = false;
+          for (final file in accepted) {
+            _detectionHints.remove(file);
+          }
+        },
       );
   }
 
@@ -1016,6 +1035,10 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
           },
           body: jsonEncode({
             'provider': provider,
+            // Detect only against the dashboards active for this client. The
+            // server examines the full screenshot (logo plus all readable
+            // text), but cannot assign an unrelated platform.
+            'activeProviders': _dashboardProviders,
             'images': [
               {
                 'base64': base64Encode(await file.readAsBytes()),
@@ -1050,7 +1073,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
   }
 
   // Single multi-file upload: screenshots stage in "Needs provider", then
-  // "Continue to preview" runs OCR to detect each provider and place it.
+  // the detection action runs OCR to identify and place each provider.
   Future<void> _uploadScreenshots() => add(_needsProvider);
 
   Widget _posterGrid() => Card(
@@ -1433,7 +1456,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                       SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Upload screenshots to add dashboard data. You can review and edit detected values before continuing.',
+                          'Multiple browser tabs are okay. Keep the active dashboard URL and page title visible: detection prioritizes the active URL, then the logo and full-page text.',
                           style: TextStyle(
                             color: ReportBrand.mutedOnLight,
                             fontSize: 10.5,
@@ -1464,11 +1487,13 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                     ),
                   ),
                 ),
-                if (staged > 0) ...[
+                if (staged > 0 || _providersDetected) ...[
                   const SizedBox(height: 9),
                   Center(
                     child: Text(
-                      '$staged screenshot${staged == 1 ? '' : 's'} awaiting detection',
+                      _providersDetected
+                          ? 'Providers detected. Check each assignment, then continue to preview.'
+                          : '$staged screenshot${staged == 1 ? '' : 's'} awaiting detection',
                       style: const TextStyle(
                         color: ReportBrand.mutedOnLight,
                         fontSize: 10.5,
@@ -1506,9 +1531,15 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
             file,
             entry.key == _needsProvider ? '' : selectedProvider,
           );
-          final detectedProvider = _providerForDetection(
-            body['detected_provider'],
-          );
+          final providerConfidence =
+              (body['provider_confidence'] as num?)?.toDouble() ?? 0;
+          final detectedProvider = providerConfidence >= .9
+              ? _providerForDetection(body['detected_provider'])
+              : null;
+          final detectionHint = body['detection_reason']?.toString().trim();
+          if (detectionHint != null && detectionHint.isNotEmpty && mounted) {
+            setState(() => _detectionHints[file] = detectionHint);
+          }
           if (detectedProvider != null && !_canEditDashboard(detectedProvider) &&
               !manuallyAssignedImages.contains(file)) {
             failures.add(file.name);
@@ -1593,9 +1624,18 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
     setState(() {
       extracting = false;
       extractingProvider = null;
-      review = canReview;
+      _providersDetected = canReview;
+      // Successful detection deliberately stays on the dashboard page. The
+      // user uses the now-labelled "Continue to preview" action when ready.
+      review = false;
     });
-    if (canReview) _refreshTemplatePreview();
+    if (canReview) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Providers detected. Verify the assignments, then continue to preview.'),
+        ),
+      );
+    }
     if (failures.isNotEmpty && mounted) {
       final continueToPreview = await showDialog<bool>(
         context: context,
@@ -2793,6 +2833,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
         'calls',
         'leads',
         'conversions',
+        'conversions_leads',
       ]);
       result['${entry.key}_spend'] = value(['spend', 'cost']);
       result['${entry.key}_estimated_conversion_leads'] = value([
@@ -2800,6 +2841,8 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
         'estimated_conversion_leads',
         'leads',
         'conversions',
+        'conversions_leads',
+        'estimated_leads',
       ]);
     }
     return result;
@@ -3070,7 +3113,10 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                                           images[index],
                                         )
                                         ? 'Provider selected manually'
-                                        : 'OCR will identify the provider',
+                                        : _detectionHints[images[index]] ??
+                                              (provider == _needsProvider
+                                                  ? 'Waiting to identify the active browser page'
+                                                  : 'Assigned to ${provider.replaceFirst(' Dashboard', '')}'),
                                   ),
                                   trailing: Wrap(
                                     spacing: 4,
@@ -3144,7 +3190,14 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                     ],
                   );
                   final continueButton = FilledButton.icon(
-                    onPressed: extracting ? null : extractAndPreview,
+                    onPressed: extracting
+                        ? null
+                        : _providersDetected
+                        ? () {
+                            setState(() => review = true);
+                            _refreshTemplatePreview();
+                          }
+                        : extractAndPreview,
                     style: FilledButton.styleFrom(
                       backgroundColor: ReportBrand.blue,
                       foregroundColor: Colors.white,
@@ -3172,8 +3225,12 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                         : const Icon(Icons.arrow_forward_rounded),
                     label: Text(
                       extracting
-                          ? 'Reading ${extractingProvider ?? 'dashboards'}...'
-                          : 'Continue to preview',
+                          ? extractingProvider == _needsProvider
+                              ? 'Detecting provider...'
+                              : 'Reading ${extractingProvider ?? 'dashboard'}...'
+                          : _providersDetected
+                          ? 'Continue to preview'
+                          : 'Detect providers',
                     ),
                   );
 

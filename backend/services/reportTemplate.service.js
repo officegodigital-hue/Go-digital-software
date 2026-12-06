@@ -513,9 +513,9 @@ function populateChannelSummaryTable(tableXml, fields, activeProviders) {
       null,
       providerMetric(fields, provider, ['impressions', 'search_impressions', 'reach', 'views']),
       providerMetric(fields, provider, ['clicks', 'website_clicks', 'link_clicks']),
-      providerMetric(fields, provider, ['leads_calls', 'calls', 'leads', 'conversions']),
+      providerMetric(fields, provider, ['leads_calls', 'calls', 'leads', 'conversions', 'conversions_leads']),
       providerMetric(fields, provider, ['spend', 'cost']),
-      providerMetric(fields, provider, ['estimated_conversion_leads', 'est_conversion_leads', 'leads', 'conversions']),
+      providerMetric(fields, provider, ['estimated_conversion_leads', 'est_conversion_leads', 'leads', 'conversions', 'conversions_leads', 'estimated_leads']),
     ];
     return setTableRowValues(row, values);
   });
@@ -816,8 +816,9 @@ const CARD_METRIC_KEYS = {
   },
   GOOGLE_ADS: {
     'active campaigns': ['active_campaigns'], impressions: ['impressions'], clicks: ['clicks'],
-    'ctr %': ['ctr'], 'spend': ['spend', 'cost'], 'conversions / leads': ['conversions_leads', 'conversions', 'leads'],
-    'cost per lead': ['cost_per_lead', 'cpl'], calls: ['calls'], 'keywords optimized': ['keywords_optimized'],
+    'ctr %': ['ctr'], 'spend': ['spend', 'cost'], 'spend ()': ['spend', 'cost'], 'conversions / leads': ['conversions_leads', 'conversions', 'leads'],
+    'cost per lead': ['cost_per_lead', 'cpl'], 'cost per lead ()': ['cost_per_lead', 'cpl'], calls: ['calls'], 'keywords optimized': ['keywords_optimized'],
+    'avg cpc': ['avg_cpc', 'average_cpc', 'cpc'], 'page view website': ['conversions_leads', 'conversions'],
   },
   META_ADS: {
     'active campaigns': ['active_campaigns'], 'reach / impression': ['reach_impressions', 'reach', 'impressions'],
@@ -836,6 +837,7 @@ const CARD_METRIC_KEYS = {
   INSTAGRAM: {
     followers: ['followers'], 'new followers': ['new_followers'],
     'impressions / reach / views': ['impressions_reach_views', 'views', 'impressions', 'reach'],
+    'impressions / views': ['impressions_reach_views', 'views', 'impressions', 'reach'],
     engagement: ['engagement', 'interactions', 'accounts_engaged'], 'posts published': ['posts_published'],
     'reels published': ['reels_published'], stories: ['stories'],
   },
@@ -866,7 +868,7 @@ const CARD_METRIC_KEYS = {
 
 function normalCardLabel(label) {
   return String(label || '').toLowerCase()
-    .replace(/[₹]/g, '').replace(/\s+/g, ' ').trim();
+    .replace(/[₹]/g, '').replace(/[()]/g, '').replace(/\s+/g, ' ').trim();
 }
 
 function cardData(fields, provider, label) {
@@ -941,6 +943,59 @@ function applyMetricCards(xml, fields) {
         `vs last month: ${escapeXml(card.data.change || '—')}`);
     }
     return moveIntoCompactPosition(result, card);
+  });
+}
+
+function applyProviderMetricText(xml, fields) {
+  const provider = slideProvider(xml);
+  const mappings = CARD_METRIC_KEYS[provider];
+  if (!provider || !mappings) return xml;
+  const values = new Map();
+  for (const label of Object.keys(mappings)) {
+    const data = cardData(fields, provider, label);
+    if (data) {
+      values.set(normalCardLabel(label), data.value);
+      for (const key of mappings[label]) values.set(normalCardLabel(key.replace(/_/g, ' ')), data.value);
+    }
+  }
+  if (!values.size) return xml;
+  const metricLabels = new Map();
+  for (const [paragraph] of xml.matchAll(/<a:p\b[^>]*>[\s\S]*?<\/a:p>/g)) {
+    const label = [...paragraph.matchAll(/<a:t\b[^>]*>([\s\S]*?)<\/a:t>/g)]
+      .map((match) => decodeXml(match[1])).join('').trim();
+    const key = normalCardLabel(label);
+    if (key && values.has(key)) metricLabels.set(key, values.get(key));
+  }
+  return xml.replace(/<p:sp\b[\s\S]*?<\/p:sp>/g, (shape) => {
+    const name = decodeXml(shape.match(/<p:cNvPr\b[^>]*\bname="([^"]*)"/)?.[1] || '').toLowerCase();
+    const label = name.replace(/^(?:card|metric|value)[ _-]*/, '').replace(/[_-]+/g, ' ').trim();
+    let value = values.get(normalCardLabel(label));
+    if (!value) {
+      const point = shape.match(/<a:off x="(\d+)" y="(\d+)"/);
+      if (point) {
+        const x = Number(point[1]);
+        const y = Number(point[2]);
+        const nearest = [...xml.matchAll(/<p:sp\b[\s\S]*?<\/p:sp>/g)]
+          .map(([candidate]) => {
+            const candidatePoint = candidate.match(/<a:off x="(\d+)" y="(\d+)"/);
+            if (!candidatePoint || candidate === shape) return null;
+            const candidateText = slideText(candidate).trim();
+            const key = normalCardLabel(candidateText);
+            if (!metricLabels.has(key)) return null;
+            const cx = Number(candidatePoint[1]);
+            const cy = Number(candidatePoint[2]);
+            return { key, dx: Math.abs(cx - x), dy: cy - y };
+          }).filter(Boolean).sort((a, b) => (a.dy * 4 + a.dx) - (b.dy * 4 + b.dx))[0];
+        const visibleValue = slideText(shape).trim();
+        if (nearest && nearest.dy < 900000 && (visibleValue === '—' || visibleValue === '-' || /^\[.*\]$/.test(visibleValue))) {
+          value = metricLabels.get(nearest.key);
+        }
+      }
+    }
+    if (!value) return shape;
+    const visible = slideText(shape).trim();
+    if (visible === '—' || visible === '-' || /^\[.*\]$/.test(visible)) return setPowerPointText(shape, value);
+    return shape;
   });
 }
 
@@ -1027,9 +1082,18 @@ async function normalizeScreenshot(image) {
     await imageElement.evaluate((element) => element.decode());
     const png = await imageElement.screenshot({ type: 'png' });
     await page.close();
-    const bytes = Buffer.from(png);
-    const dimensions = imageDimensions(bytes, 'png');
-    return { bytes, extension: 'png', contentType: 'image/png', ...dimensions };
+    // Do not shadow the source `bytes` above. In JavaScript, the inner
+    // declaration is in the temporal dead zone while setContent builds the
+    // WebP data URL, which previously caused "Cannot access 'bytes' before
+    // initialization" whenever a PowerPoint preview contained a WebP image.
+    const pngBytes = Buffer.from(png);
+    const dimensions = imageDimensions(pngBytes, 'png');
+    return {
+      bytes: pngBytes,
+      extension: 'png',
+      contentType: 'image/png',
+      ...dimensions,
+    };
   } finally {
     await browser.close();
   }
@@ -1273,6 +1337,7 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
       ]);
     }
     xml = applyMetricCards(xml, fields);
+    xml = applyProviderMetricText(xml, fields);
     xml = applyConditionalShapes(xml, fields);
     xml = xmlTextTokenReplacement(xml, fields);
     zip.file(slide.slidePath, editSlideElements(xml, slideNumber, payload.powerPointEdits));
@@ -1348,10 +1413,6 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
-function toolPath(environmentKey, fallback) {
-  return process.env[environmentKey] || fallback;
-}
-
 function officeConverterPath() {
   const configured = String(process.env.REPORT_OFFICE_CONVERTER_PATH || '').trim();
   if (configured) return configured;
@@ -1363,6 +1424,33 @@ function officeConverterPath() {
     'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
   ];
   return candidates.find((candidate) => fsSync.existsSync(candidate)) || 'soffice.exe';
+}
+
+// Resolve Poppler the same way we resolve LibreOffice. A report server is
+// often started outside an interactive terminal, so an executable available
+// on a developer's PATH may not be available to the running API process.
+function pdfRendererPath() {
+  const configured = String(process.env.REPORT_PDF_RENDERER_PATH || '').trim();
+  if (configured) return configured;
+  const executable = process.platform === 'win32' ? 'pdftoppm.exe' : 'pdftoppm';
+  const pathEntries = String(process.env.PATH || '')
+    .split(path.delimiter)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const pathCandidate = pathEntries
+    .map((entry) => path.join(entry, executable))
+    .find((candidate) => fsSync.existsSync(candidate));
+  if (pathCandidate) return pathCandidate;
+  if (process.platform !== 'win32') return executable;
+  const candidates = [
+    'C:\\Program Files\\poppler\\Library\\bin\\pdftoppm.exe',
+    'C:\\Program Files\\poppler\\bin\\pdftoppm.exe',
+    'C:\\Program Files (x86)\\poppler\\Library\\bin\\pdftoppm.exe',
+    'C:\\Program Files (x86)\\poppler\\bin\\pdftoppm.exe',
+    'C:\\tools\\poppler\\Library\\bin\\pdftoppm.exe',
+    'C:\\ProgramData\\chocolatey\\bin\\pdftoppm.exe',
+  ];
+  return candidates.find((candidate) => fsSync.existsSync(candidate)) || executable;
 }
 
 async function runTool(command, args, label) {
@@ -1422,10 +1510,7 @@ async function generateFromPowerPointTemplate(templateBytes, payload, format) {
     if (format === 'pdf') return pdf;
 
     const imagePrefix = path.join(directory, 'report-page');
-    const rendererPath = toolPath(
-      'REPORT_PDF_RENDERER_PATH',
-      process.platform === 'win32' ? 'pdftoppm.exe' : 'pdftoppm',
-    );
+    const rendererPath = pdfRendererPath();
     await runTool(
       rendererPath,
       ['-png', '-r', '120', pdfPath, imagePrefix],

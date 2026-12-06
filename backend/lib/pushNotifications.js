@@ -51,8 +51,13 @@ function fcm() {
     const file = process.env.FIREBASE_SERVICE_ACCOUNT;
     let credential;
     if (file) {
+      const resolvedFile = path.resolve(process.cwd(), file);
+      if (!require('fs').existsSync(resolvedFile)) {
+        console.warn(`Push: Firebase service account not found at ${resolvedFile} — mobile push notifications are off.`);
+        return null;
+      }
       // eslint-disable-next-line import/no-dynamic-require, global-require
-      credential = cert(require(path.resolve(process.cwd(), file)));
+      credential = cert(require(resolvedFile));
     } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
       credential = applicationDefault();
     } else {

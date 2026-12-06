@@ -482,6 +482,16 @@ app.use((err, req, res, next) => {
   res.status(500).json({ success: false, message: err.message || 'Internal server error' });
 });
 
+server.on('error', (error) => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(`GoDigital API cannot start: port ${PORT} is already in use. Stop the existing backend process or set PORT to another available port.`);
+    process.exitCode = 1;
+    return;
+  }
+  console.error('GoDigital API failed to start:', error.message);
+  process.exitCode = 1;
+});
+
 server.listen(PORT, async () => {
   console.log(`GoDigital API running at http://localhost:${PORT}`);
   console.log('Socket.io server is active and running');

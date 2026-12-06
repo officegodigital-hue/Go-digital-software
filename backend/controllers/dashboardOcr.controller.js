@@ -135,33 +135,131 @@ function mapToPreviewFields(metrics, provider) {
   return result;
 }
 
-function detectProvider(text, logos = []) {
+function canonicalProviderName(value) {
+  const compact = String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!compact) return null;
+  if (compact.includes('googlebusinessprofile') || compact.includes('googlemybusiness') || compact === 'gbp' || compact === 'gmb') return 'Google Business Profile';
+  if (compact.includes('googlesearchconsole') || compact === 'gsc') return 'Google Search Console';
+  if (compact.includes('googleanalytics') || compact === 'ga4') return 'Google Analytics';
+  if (compact.includes('googleads') || compact.includes('adwords')) return 'Google Ads';
+  if (compact.includes('metaads')) return 'Meta Ads';
+  if (compact.includes('linkedinads')) return 'LinkedIn Ads';
+  if (compact.includes('linkedin')) return 'LinkedIn';
+  if (compact.includes('instagram')) return 'Instagram';
+  if (compact.includes('facebook')) return 'Facebook';
+  if (compact.includes('youtube')) return 'YouTube';
+  if (compact.includes('twitter') || compact === 'x' || compact.includes('xanalytics')) return 'Twitter/X';
+  return null;
+}
+
+// Browser screenshots may show several platform names in background tabs.
+// The address bar belongs to the active tab, so a recognizable dashboard URL
+// is more reliable than a tab title, logo, or incidental text in the page.
+function providerFromActiveBrowserUrl(compactText) {
+  const urlRules = [
+    ['Meta Ads', ['adsmanagerfacebookcom', 'businessfacebookcomadsmanager']],
+    ['Google Ads', ['adsgooglecom']],
+    ['Google Analytics', ['analyticsgooglecom']],
+    ['Google Search Console', ['searchgooglecomsearchconsole', 'searchconsolegooglecom']],
+    ['Google Business Profile', ['businessgooglecom', 'googlecombusinessprofile']],
+    ['Instagram', ['instagramcomaccountsinsights', 'instagramcom']],
+    ['Facebook', ['facebookcomprofessionaldashboard', 'facebookcomprofileinsights', 'facebookcom']],
+    ['YouTube', ['studioyoutubecom', 'youtubecomanalytics']],
+    ['LinkedIn Ads', ['linkedincomcampaignmanager']],
+    ['LinkedIn', ['linkedincomcompany', 'linkedincomanalytics']],
+    ['Twitter/X', ['xcomanalytics', 'analyticsxcom']],
+  ];
+  for (const [provider, signatures] of urlRules) {
+    if (signatures.some((signature) => compactText.includes(signature))) {
+      return provider;
+    }
+  }
+  return null;
+}
+
+function detectProvider(text, logos = [], activeProviders) {
   const corpus = `${text || ''} ${logos.join(' ')}`.toLowerCase();
+  // OCR text from a dashboard is commonly broken across lines or read with
+  // spaces between letters (for example, "Google\nAds" or "G o o g l e Ads").
+  // Matching only the display phrase made otherwise readable screenshots land
+  // in the "Needs provider" bucket whenever Cloud Vision was unavailable and
+  // Tesseract produced that layout. Keep the readable corpus for the detailed
+  // checks below, but also compare a whitespace/punctuation-free version.
+  const compactCorpus = corpus.replace(/[^a-z0-9]/g, '');
   const logoNames = (logos || []).map((l) => String(l || '').toLowerCase().trim());
   const hasLogo = (name) => logoNames.some((ln) => ln === name || ln.includes(name));
+  // An explicitly supplied list is a hard constraint. Missing means a legacy
+  // caller, while [] means this client has no active dashboard platforms.
+  const hasActiveConstraint = Array.isArray(activeProviders);
+  const allowed = new Set((activeProviders || []).map(canonicalProviderName).filter(Boolean));
+  const isAllowed = (provider) => !hasActiveConstraint || allowed.has(provider);
+  const resultFor = (provider, confidence, reason) =>
+    isAllowed(provider) ? { name: provider, confidence, reason } : null;
+
+  const activeUrlProvider = providerFromActiveBrowserUrl(compactCorpus);
+  if (activeUrlProvider) {
+    const result = resultFor(
+      activeUrlProvider,
+      0.99,
+      `Active browser URL identifies ${activeUrlProvider}`,
+    );
+    // Do not let a title in an inactive background tab override the active
+    // address bar. It is safer to request a manual provider selection.
+    return result || {
+      name: null,
+      confidence: 0,
+      reason: 'The active browser page is not an active client platform.',
+    };
+  }
 
   // A brand logo in the screenshot is the strongest signal. Unambiguous brands
   // map straight to a provider; ambiguous ones (Google, Meta) are disambiguated
   // by the surrounding text.
   if (logoNames.length) {
-    if (hasLogo('instagram')) return { name: 'Instagram', confidence: 0.97 };
-    if (hasLogo('youtube')) return { name: 'YouTube', confidence: 0.97 };
-    if (hasLogo('linkedin')) {
-      return corpus.includes('campaign manager') || corpus.includes('linkedin ads')
-        ? { name: 'LinkedIn Ads', confidence: 0.95 }
-        : { name: 'LinkedIn', confidence: 0.95 };
+    if (hasLogo('instagram')) {
+      const result = resultFor('Instagram', 0.97, 'Instagram logo detected');
+      if (result) return result;
     }
-    if (hasLogo('twitter') || hasLogo('x corp')) return { name: 'Twitter/X', confidence: 0.95 };
+    if (hasLogo('youtube')) {
+      const result = resultFor('YouTube', 0.97, 'YouTube logo detected');
+      if (result) return result;
+    }
+    if (hasLogo('linkedin')) {
+      const result = resultFor(
+        corpus.includes('campaign manager') || corpus.includes('linkedin ads')
+          ? 'LinkedIn Ads'
+          : 'LinkedIn',
+        0.95,
+        'LinkedIn logo and dashboard text detected',
+      );
+      if (result) return result;
+    }
+    if (hasLogo('twitter') || hasLogo('x corp')) {
+      const result = resultFor('Twitter/X', 0.95, 'Twitter/X logo detected');
+      if (result) return result;
+    }
     if (hasLogo('meta') || hasLogo('facebook')) {
-      return corpus.includes('ads manager') || corpus.includes('ad set') || corpus.includes('campaigns')
-        ? { name: 'Meta Ads', confidence: 0.95 }
-        : { name: 'Facebook', confidence: 0.95 };
+      const result = resultFor(
+        corpus.includes('ads manager') || corpus.includes('ad set') || corpus.includes('campaigns')
+          ? 'Meta Ads'
+          : 'Facebook',
+        0.95,
+        'Meta/Facebook logo and dashboard text detected',
+      );
+      if (result) return result;
     }
     if (hasLogo('google')) {
-      if (corpus.includes('google ads') || corpus.includes('ad groups')) return { name: 'Google Ads', confidence: 0.95 };
-      if (corpus.includes('analytics') || corpus.includes('ga4')) return { name: 'Google Analytics', confidence: 0.95 };
-      if (corpus.includes('search console') || corpus.includes('search performance')) return { name: 'Google Search Console', confidence: 0.95 };
-      if (corpus.includes('business profile') || corpus.includes('my business') || corpus.includes('maps')) return { name: 'Google Business Profile', confidence: 0.95 };
+      const googleCandidates = [
+        ['Google Ads', corpus.includes('google ads') || corpus.includes('ad groups')],
+        ['Google Analytics', corpus.includes('analytics') || corpus.includes('ga4')],
+        ['Google Search Console', corpus.includes('search console') || corpus.includes('search performance')],
+        ['Google Business Profile', corpus.includes('business profile') || corpus.includes('my business') || corpus.includes('maps')],
+      ];
+      for (const [provider, matches] of googleCandidates) {
+        if (!matches) continue;
+        const result = resultFor(provider, 0.95, 'Google logo and dashboard text detected');
+        if (result) return result;
+      }
     }
   }
 
@@ -180,14 +278,22 @@ function detectProvider(text, logos = []) {
   ];
 
   for (const [provider, terms] of rules) {
-    if (terms.some((term) => corpus.includes(term))) {
-      return { name: provider, confidence: 0.9 };
+    if (isAllowed(provider) && terms.some((term) => {
+      const compactTerm = term.replace(/[^a-z0-9]/g, '');
+      return corpus.includes(term) ||
+        (compactTerm.length >= 4 && compactCorpus.includes(compactTerm));
+    })) {
+      return {
+        name: provider,
+        confidence: 0.9,
+        reason: 'Full-page dashboard text identifies this platform',
+      };
     }
   }
   return { name: null, confidence: 0 };
 }
 
-async function analyzeDashboardImages(images, providerOverride) {
+async function analyzeDashboardImages(images, providerOverride, activeProviders) {
   const safeImages = Array.isArray(images)
     ? images.slice(0, 12).filter((image) =>
         typeof image?.base64 === 'string' && image.base64.length > 20)
@@ -255,8 +361,17 @@ async function analyzeDashboardImages(images, providerOverride) {
     error.status = 422;
     throw error;
   }
-  const detected = detectProvider(text, logos);
-  const provider = String(providerOverride || detected.name || '');
+  // Read the full page first (text plus logo annotations when Cloud Vision is
+  // configured), then select only a platform active for this client.
+  const detected = detectProvider(text, logos, activeProviders);
+  const overriddenProvider = canonicalProviderName(providerOverride);
+  const provider = String(
+    overriddenProvider &&
+      (!Array.isArray(activeProviders) ||
+        activeProviders.map(canonicalProviderName).includes(overriddenProvider))
+      ? providerOverride
+      : detected.name || '',
+  );
   const rawMetrics = Object.fromEntries(Object.entries({
     ...extractMetrics(text),
     ...extractProviderMetrics(text, provider),
@@ -267,6 +382,7 @@ async function analyzeDashboardImages(images, providerOverride) {
     raw_text: text.slice(0, 8000),
     detected_provider: detected.name,
     provider_confidence: detected.confidence,
+    detection_reason: detected.reason || null,
   };
 }
 
@@ -275,6 +391,7 @@ async function readDashboardOcr(req, res) {
     const result = await analyzeDashboardImages(
       req.body?.images,
       req.body?.provider,
+      req.body?.activeProviders ?? req.body?.active_providers,
     );
     return res.json({ success: true, ...result });
   } catch (error) {
