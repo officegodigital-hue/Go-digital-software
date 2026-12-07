@@ -94,7 +94,12 @@ cron.schedule('1 0 * * *', async () => {
   try { console.log('Auto-absence result:', await runAutoAbsence()); }
   catch (error) { console.error('Auto-absence job failed:', error.message); }
 }, { timezone: 'Asia/Kolkata' });
-runAutoAbsence().catch((error) => console.error('Auto-absence reconciliation failed:', error.message));
+// Do not start reconciliation until MySQL is reachable. This avoids a noisy
+// query failure during a transient database restart or network delay.
+db.checkDatabaseConnection()
+  .then(() => runAutoAbsence())
+  .then((result) => console.log('Auto-absence reconciliation:', result))
+  .catch((error) => console.error('Auto-absence reconciliation deferred:', error.message));
 
 cron.schedule('5 9 * * *', () => {
   sendReportDeadlineReminders().catch((error) =>

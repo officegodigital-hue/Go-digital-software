@@ -45,6 +45,66 @@ test('OCR provider detection identifies Analytics and Search Console dashboards'
   assert.equal(detectProvider('Google Search Console total clicks').name, 'Google Search Console');
 });
 
+test('OCR provider detection tolerates line and character spacing from Tesseract', () => {
+  assert.equal(detectProvider('G o o g l e\nA d s\nClicks').name, 'Google Ads');
+  assert.equal(detectProvider('Google\nSearch\nConsole\nTotal clicks').name, 'Google Search Console');
+  assert.equal(detectProvider('Linked In\nCampaign\nManager').name, 'LinkedIn Ads');
+});
+
+test('OCR provider detection only selects an active client platform', () => {
+  assert.equal(
+    detectProvider('Instagram Insights Accounts reached', [], ['Google Ads Dashboard']).name,
+    null,
+  );
+  assert.equal(
+    detectProvider('Instagram Insights Accounts reached', [], ['Instagram Dashboard']).name,
+    'Instagram',
+  );
+  assert.equal(
+    detectProvider('Google Ads Campaigns', ['Google'], ['Google Ads Dashboard']).name,
+    'Google Ads',
+  );
+  assert.equal(
+    detectProvider('Google Ads Campaigns', ['Google'], []).name,
+    null,
+  );
+});
+
+test('OCR provider detection prioritizes the active browser page over other tabs', () => {
+  assert.equal(
+    detectProvider(
+      'Instagram Facebook facebook.com/professional_dashboard/profile_insights/views',
+      [],
+      ['Instagram Dashboard', 'Facebook Dashboard'],
+    ).name,
+    'Facebook',
+  );
+  assert.equal(
+    detectProvider(
+      'Gmail inbox ads.google.com/aw/overview Google Ads Campaigns',
+      [],
+      ['Google Ads Dashboard'],
+    ).name,
+    'Google Ads',
+  );
+  assert.equal(
+    detectProvider(
+      'Google Drive adsmanager.facebook.com/adsmanager/manage/campaigns',
+      [],
+      ['Meta Ads Dashboard', 'Facebook Dashboard'],
+    ).name,
+    'Meta Ads',
+  );
+  assert.equal(
+    detectProvider(
+      'Instagram instagram.com/accounts/insights',
+      [],
+      ['Instagram Dashboard'],
+    ).name,
+    'Instagram',
+  );
+});
+
 test('report export includes only selected provider pages and retains mandatory pages', () => {
   const html = buildReportHtml({
     providers: [{ provider: 'GOOGLE_ANALYTICS' }],

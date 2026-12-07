@@ -237,6 +237,45 @@ test('metric-card slides populate values and remove empty cards', async () => {
   assert.doesNotMatch(xml, /ACTIVE CAMPAIGNS/);
 });
 
+test('metric cards normalize currency labels and support alternate Instagram labels', async () => {
+  const source = new PptxGenJS();
+  const google = source.addSlide();
+  google.addText('Google Ads Dashboard');
+  google.addShape(source.ShapeType.roundRect, { x: 0.5, y: 1, w: 3, h: 1, name: 'Card SPEND (₹)' });
+  google.addText('—', { x: 0.6, y: 1.4, w: 2, h: 0.2 });
+  google.addShape(source.ShapeType.roundRect, { x: 4, y: 1, w: 3, h: 1, name: 'Card CLICKS' });
+  google.addText('—', { x: 4.1, y: 1.4, w: 2, h: 0.2 });
+  google.addShape(source.ShapeType.roundRect, { x: 8, y: 1, w: 3, h: 1, name: 'Card CONVERSIONS / LEADS' });
+  google.addText('—', { x: 8.1, y: 1.4, w: 2, h: 0.2 });
+  const instagram = source.addSlide();
+  instagram.addText('Instagram Dashboard');
+  instagram.addShape(source.ShapeType.roundRect, { x: 0.5, y: 1, w: 3, h: 1, name: 'Card IMPRESSIONS / VIEWS' });
+  instagram.addText('—', { x: 0.6, y: 1.4, w: 2, h: 0.2 });
+  const template = await source.write('nodebuffer');
+  const templateZip = await JSZip.loadAsync(template);
+  let googleXml = await templateZip.file('ppt/slides/slide1.xml').async('string');
+  googleXml = googleXml.replace('name="Shape 1"', 'name="Card SPEND (₹)"')
+    .replace('name="Shape 3"', 'name="Card CLICKS"')
+    .replace('name="Shape 5"', 'name="Card CONVERSIONS / LEADS"');
+  templateZip.file('ppt/slides/slide1.xml', googleXml);
+  let instagramXml = await templateZip.file('ppt/slides/slide2.xml').async('string');
+  instagramXml = instagramXml.replace('name="Shape 1"', 'name="Card IMPRESSIONS / VIEWS"');
+  templateZip.file('ppt/slides/slide2.xml', instagramXml);
+  const result = await fillPowerPointTemplate(await templateZip.generateAsync({ type: 'nodebuffer' }), {
+    snapshots: [
+      { provider: 'Google Ads', metrics: { spend: '5.87K', clicks: '151', conversions_leads: '125.96' } },
+      { provider: 'Instagram', metrics: { views: '2,655' } },
+    ],
+  });
+  const outputZip = await JSZip.loadAsync(result);
+  const text = (await Promise.all(['ppt/slides/slide1.xml', 'ppt/slides/slide2.xml']
+    .map(async (path) => outputZip.file(path)?.async('string')))).join(' ');
+  assert.match(text, /5\.87K/);
+  assert.match(text, /151/);
+  assert.match(text, /125\.96/);
+  assert.match(text, /2,655/);
+});
+
 test('shared-template PDF export reports a missing Office runtime explicitly', async () => {
   const source = new PptxGenJS();
   source.addSlide().addText('Client: {{client_name}}');
