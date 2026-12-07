@@ -52,12 +52,10 @@ const pool = mysql.createPool({
   database: process.env.DB_NAME || 'godigital_db',
 
   waitForConnections: true,
-  connectionLimit: 10,
+  connectionLimit: 25,
   queueLimit: 0,
-  // Report submissions store base64 dashboard screenshots, so single INSERTs
-  // can be tens of MB. Let the mysql2 client send large packets; the server's
-  // own max_allowed_packet is raised below (and should also be set in my.cnf).
-  maxAllowedPacket: 256 * 1024 * 1024,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 30000,
 });
 
 // Best-effort: raise the server's max_allowed_packet so large report payloads
@@ -77,5 +75,19 @@ pool.getConnection()
   .catch(err => {
     console.error('❌ Database pool error:', err.message);
   });
+
+// Keep a small explicit health check for startup jobs. The exported MySQL
+// promise pool does not provide this helper itself, but server.js uses it
+// before starting reconciliation work.
+async function checkDatabaseConnection() {
+  const connection = await pool.getConnection();
+  try {
+    await connection.ping();
+  } finally {
+    connection.release();
+  }
+}
+
+pool.checkDatabaseConnection = checkDatabaseConnection;
 
 module.exports = pool;
