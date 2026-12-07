@@ -2978,10 +2978,9 @@ List<_WorkspaceClient> _splitSameDateCards(List<_WorkspaceClient> cards) {
   return out;
 }
 
-/// An additional task NEVER gets its own card. It joins the card of its own
-/// submit date; otherwise the client's CURRENT card (nearest submit date today
-/// or later), or the latest card when none is upcoming. Only a client with no
-/// card at all keeps it standalone.
+/// An additional task joins its matching client cycle.  This includes the
+/// Previous cycle, so completed work and its additional tasks can still be
+/// reviewed together.  Only a client with no normal cycle keeps it standalone.
 List<_WorkspaceClient> _attachAdditionalCards(List<_WorkspaceClient> cards) {
   final t = DateTime.now();
   final today = DateTime(t.year, t.month, t.day);
@@ -3001,15 +3000,9 @@ List<_WorkspaceClient> _attachAdditionalCards(List<_WorkspaceClient> cards) {
       standalone.add(extra);
       continue;
     }
-    // Never attach current additional work to an expired normal card.  Leaving
-    // it standalone creates the visible current card; the expired cycle then
-    // becomes the Previous card in the client detail view.
-    final currentHosts = mine.where((h) => !d(h).isBefore(currentMonth)).toList();
-    if (currentHosts.isEmpty) {
-      standalone.add(extra);
-      continue;
-    }
-    final sameDay = currentHosts
+    // Match an exact cycle date before considering whether it is current or
+    // previous.  A completed Previous card must keep its additional work.
+    final sameDay = mine
         .where(
           (h) => _dayKey(h.submissionDate) == _dayKey(extra.submissionDate),
         )
@@ -3018,9 +3011,34 @@ List<_WorkspaceClient> _attachAdditionalCards(List<_WorkspaceClient> cards) {
     if (sameDay.isNotEmpty) {
       host = sameDay.first;
     } else {
-      currentHosts.sort((a, b) => d(a).compareTo(d(b)));
-      final upcoming = currentHosts.where((h) => !d(h).isBefore(today)).toList();
-      host = upcoming.isNotEmpty ? upcoming.first : currentHosts.first;
+      // An additional task in the same month belongs with that month's cycle,
+      // even when it was assigned on a different submit date.
+      final extraDate = extra.dueDate;
+      final sameMonth = extraDate == null
+          ? <_WorkspaceClient>[]
+          : mine.where((h) {
+              final hostDate = h.dueDate;
+              return hostDate != null &&
+                  hostDate.year == extraDate.year &&
+                  hostDate.month == extraDate.month;
+            }).toList();
+      if (sameMonth.isNotEmpty) {
+        sameMonth.sort((a, b) => d(a).compareTo(d(b)));
+        host = sameMonth.first;
+      } else {
+        final currentHosts = mine
+            .where((h) => !d(h).isBefore(currentMonth))
+            .toList();
+        if (currentHosts.isEmpty) {
+          standalone.add(extra);
+          continue;
+        }
+        currentHosts.sort((a, b) => d(a).compareTo(d(b)));
+        final upcoming = currentHosts
+            .where((h) => !d(h).isBefore(today))
+            .toList();
+        host = upcoming.isNotEmpty ? upcoming.first : currentHosts.first;
+      }
     }
     (attached[host] ??= []).add(extra);
   }
@@ -3297,7 +3315,6 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
   // Card filters
   String _sort = 'date_asc';
   String _ribbonFilter = 'ALL';
-  bool _showOlder = false;
   bool _loading = true;
   bool _refreshing = false;
   String? _error;
@@ -3527,15 +3544,15 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
         ),
       );
     }
-    final groups = _buildGroups(_clients, includeHistoricalOnly: _showOlder);
+    final groups = _buildGroups(_clients);
     final openGroup = widget.openGroup == null
         ? null
         : groups.where((g) => g.key == widget.openGroup).firstOrNull;
     if (openGroup != null) return _buildGroupView(openGroup);
 
     final groupsByName = {for (final group in groups) group.key: group};
-    // Always one card per client. Older Cards changes which cycle represents
-    // a historical-only client; it never repeats the client name.
+    // Always one card per client, using the same Current/Previous cycle
+    // selection as Admin Workspace.
     final overviewCards = groups.map((group) => group.head).toList();
     final visible = _filtered(overviewCards);
 
@@ -3647,16 +3664,12 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     );
   }
 
-  /// Default view keeps only this and next month's cycles.  The immediately
-  /// preceding real cycle is retained for the client-detail comparison.  With
-  /// Older Cards enabled, a client that only has historical work is included.
-  List<_ClientGroup> _buildGroups(
-    List<_WorkspaceClient> cards, {
-    bool includeHistoricalOnly = false,
-  }) {
+  /// Match the Admin Workspace: each client keeps its nearest upcoming cycle
+  /// as Current and its latest past cycle as Previous. Completed cycles are
+  /// retained, so work that an employee performed never disappears.
+  List<_ClientGroup> _buildGroups(List<_WorkspaceClient> cards) {
     final t = DateTime.now();
-    final currentMonth = DateTime(t.year, t.month);
-    final afterNextMonth = DateTime(t.year, t.month + 2);
+    final today = DateTime(t.year, t.month, t.day);
     DateTime due(_WorkspaceClient c) => c.dueDate ?? DateTime(2100);
     final byClient = <String, List<_WorkspaceClient>>{};
     for (final c in cards) {
@@ -3665,28 +3678,15 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
     final out = <_ClientGroup>[];
     byClient.forEach((key, list) {
       final ordered = [...list]..sort((a, b) => due(a).compareTo(due(b)));
-      final currentWindow = ordered.where((c) {
-        final date = c.dueDate;
-        return date != null &&
-            !date.isBefore(currentMonth) &&
-            date.isBefore(afterNextMonth);
-      }).toList();
-      // Completed submissions leave Current. A future/current open cycle is
-      // the only one eligible to represent this client in the default view.
-      final activeCycles = currentWindow.where((c) => !c.isCompleted).toList();
-      final current = activeCycles.isEmpty ? null : activeCycles.first;
-      if (current == null && !includeHistoricalOnly) return;
-      final previousMonth = DateTime(currentMonth.year, currentMonth.month - 1);
-      final previous = ordered.where((c) {
-        final date = c.dueDate;
-        return date != null &&
-            date.year == previousMonth.year && date.month == previousMonth.month;
-      }).toList();
+      final upcoming = ordered.where((c) => !due(c).isBefore(today)).toList();
+      final past = ordered.where((c) => due(c).isBefore(today)).toList();
+      final current = upcoming.isEmpty ? null : upcoming.first;
+      final previous = past.isEmpty ? null : past.last;
       out.add(
         _ClientGroup(
           key,
           (current ?? ordered.last).name,
-          previous.isEmpty ? null : previous.last,
+          previous,
           current,
           ordered.last,
         ),
@@ -3970,29 +3970,6 @@ class _ClientWorkspaceState extends State<_ClientWorkspace> {
                   selected: _ribbonFilter == entry.key,
                   onPressed: () => setState(() => _ribbonFilter = entry.key),
                 ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(width: 4),
-                const Text(
-                  'Older Cards',
-                  style: TextStyle(
-                    color: Color(0xFF122B60),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Semantics(
-                  label: 'Older Cards',
-                  child: Switch(
-                    value: _showOlder,
-                    activeThumbColor: const Color(0xFF2563EB),
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    onChanged: (value) => setState(() => _showOlder = value),
-                  ),
-                ),
-              ],
-            ),
           ],
         ),
       ),
