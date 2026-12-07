@@ -4898,6 +4898,7 @@ class _ClientCard extends StatelessWidget {
     );
   }
 
+
   static Future<void> showTeam(BuildContext context, _WorkspaceClient client) {
     final taskGroups = _workspaceTaskGroups(client);
     return showDialog<void>(
