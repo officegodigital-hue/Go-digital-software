@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS report_submissions (
   report_month TINYINT UNSIGNED NOT NULL,
   report_year SMALLINT UNSIGNED NOT NULL,
   payload LONGBLOB NOT NULL,
+  draft_id BIGINT UNSIGNED NULL,
+  content_version INT UNSIGNED NOT NULL DEFAULT 1,
   status VARCHAR(20) NOT NULL DEFAULT 'pending',
   submitted_by_user_id BIGINT UNSIGNED NULL,
   submitted_by_name VARCHAR(255) NOT NULL,

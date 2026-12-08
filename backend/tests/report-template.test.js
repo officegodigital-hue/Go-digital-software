@@ -57,6 +57,26 @@ test('PPTX templates retain only selected provider pages and required shared pag
   assert.match(await zip.file('ppt/slides/slide3.xml').async('string'), /Channel Summary/);
 });
 
+test('dashboard screenshots without template frames remain visible in the report deck', async () => {
+  const source = new PptxGenJS();
+  source.addSlide().addText('Google Ads Dashboard');
+  const output = await fillPowerPointTemplate(await source.write('nodebuffer'), {
+    selectedProviders: ['GOOGLE_ADS'],
+    screenshots: [{
+      provider: 'GOOGLE_ADS',
+      bytesBase64: onePixelPng,
+      mimeType: 'image/png',
+    }],
+  });
+  const zip = await JSZip.loadAsync(output);
+  const presentation = await zip.file('ppt/presentation.xml').async('string');
+  const fallbackSlide = await zip.file('ppt/slides/slide2.xml').async('string');
+
+  assert.equal((presentation.match(/<p:sldId\b/g) || []).length, 2);
+  assert.match(fallbackSlide, /Google Ads Dashboard/);
+  assert.match(fallbackSlide, /Report screenshot GOOGLE_ADS/);
+});
+
 test('active PPTX pages expose provider pages and mandatory static pages', async () => {
   const source = new PptxGenJS();
   source.addSlide().addText('Google Ads Dashboard');

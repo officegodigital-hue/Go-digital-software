@@ -446,6 +446,58 @@ function setPowerPointText(xml, value) {
     '<a:r><a:t>' + text + '</a:t></a:r>' + end);
 }
 
+function runFontSize(run) {
+  return Number(run.match(/\bsz="(\d+)"/)?.[1] || 0);
+}
+
+function setPowerPointTextForEdit(xml, value) {
+  const text = String(value ?? '');
+  const coverLabel = /^(CLIENT\s*\/\s*BRAND|REPORT\s+MONTH|DATE\s+RANGE|PREPARED\s+BY)\b\s*(.*)$/i.exec(text);
+  const runs = [...xml.matchAll(/<a:r\b[\s\S]*?<\/a:r>/g)].map(([run]) => run);
+  if (coverLabel && runs.length > 1) {
+    const labelIndex = runs.findIndex((run) =>
+      new RegExp('^' + coverLabel[1].replace(/\s+/g, '\\s*') + '\\s*$', 'i')
+        .test(cellText(run).trim()));
+    if (labelIndex >= 0) {
+      const valueIndex = runs
+        .map((run, index) => ({ index, size: index === labelIndex ? 0 : runFontSize(run) }))
+        .filter((run) => run.index !== labelIndex)
+        .sort((left, right) => right.size - left.size)[0]?.index;
+      let index = 0;
+      return xml.replace(/<a:r\b[\s\S]*?<\/a:r>/g, (run) => {
+        const current = index++;
+        if (current === labelIndex) return setPowerPointText(run, cellText(run));
+        if (current === valueIndex) return setPowerPointText(run, coverLabel[2].trim());
+        return setPowerPointText(run, '');
+      });
+    }
+  }
+  if (runs.length < 2) return setPowerPointText(xml, text);
+  const valueIndex = runs
+    .map((run, index) => ({ index, size: runFontSize(run) }))
+    .sort((left, right) => right.size - left.size)[0]?.index ?? 0;
+  let index = 0;
+  return xml.replace(/<a:r\b[\s\S]*?<\/a:r>/g, (run) => {
+    const current = index++;
+    return setPowerPointText(run, current === valueIndex ? text : '');
+  });
+}
+
+function dominantTextRunStyle(element) {
+  const runs = [...element.matchAll(/<a:rPr\b[^>]*\/>|<a:rPr\b[^>]*>[\s\S]*?<\/a:rPr>/g)]
+    .map(([xml]) => xml);
+  return runs.sort((left, right) => runFontSize(right) - runFontSize(left))[0] || '';
+}
+
+function normalizeTextFontSize(xml, fontSize) {
+  if (!fontSize) return xml;
+  return xml.replace(/<a:(rPr|defRPr|endParaRPr)\b([^>]*?)(\/?)>/g,
+    (_match, tag, attributes, selfClosing) => {
+      const normalized = attributes.replace(/\s+sz="\d+"/g, '');
+      return `<a:${tag}${normalized} sz="${fontSize}"${selfClosing}>`;
+    });
+}
+
 function tableCells(rowXml) {
   return [...rowXml.matchAll(/<a:tc\b[\s\S]*?<\/a:tc>/g)].map((match) => match[0]);
 }
@@ -457,11 +509,104 @@ function cellText(cellXml) {
     .trim();
 }
 
+function editableTextStyle(element) {
+  const runStyle = dominantTextRunStyle(element)
+    || element.match(/<a:(?:rPr|defRPr|endParaRPr)\b[^>]*>/)?.[0] || '';
+  const fontStyle = runStyle;
+  const fontSize = runFontSize(runStyle);
+  const fontFamily = runStyle.match(/<a:latin\b[^>]*\btypeface="([^"]+)"/)?.[1]
+    || element.match(/<a:latin\b[^>]*\btypeface="([^"]+)"/)?.[1];
+  const fontColor = fontStyle.match(/<a:solidFill>\s*<a:srgbClr\b[^>]*\bval="([0-9A-Fa-f]{6})"/)?.[1];
+  const backgroundColor = element.match(/<p:spPr\b[\s\S]*?<a:solidFill>\s*<a:srgbClr\b[^>]*\bval="([0-9A-Fa-f]{6})"/)?.[1]
+    || element.match(/<a:tcPr\b[\s\S]*?<a:solidFill>\s*<a:srgbClr\b[^>]*\bval="([0-9A-Fa-f]{6})"/)?.[1];
+  const paragraphAlign = element.match(/<a:pPr\b[^>]*\balgn="(l|ctr|r|just)"/)?.[1];
+  const cellAlign = element.match(/<a:tcPr\b[^>]*\banchor="(t|ctr|b)"/)?.[1];
+  return {
+    ...(fontSize ? { fontSize } : {}),
+    ...(fontFamily && !fontFamily.startsWith('+') ? { fontFamily } : {}),
+    ...(fontColor ? { fontColor } : {}),
+    ...(backgroundColor ? { backgroundColor } : {}),
+    ...(runStyle.includes(' b="1"') ? { bold: true } : {}),
+    ...(runStyle.includes(' i="1"') ? { italic: true } : {}),
+    ...(paragraphAlign ? { textAlign: paragraphAlign } : {}),
+    ...(cellAlign ? { verticalAlign: cellAlign } : {}),
+  };
+}
+
+function providerDashboardLabel(provider) {
+  const labels = {
+    GOOGLE_BUSINESS_PROFILE: 'Google Business Profile',
+    GOOGLE_ADS: 'Google Ads',
+    META_ADS: 'Meta Ads',
+    LINKEDIN_ADS: 'LinkedIn Ads',
+    GOOGLE_ANALYTICS: 'Google Analytics',
+    GOOGLE_SEARCH_CONSOLE: 'Google Search Console',
+    FACEBOOK: 'Facebook',
+    INSTAGRAM: 'Instagram',
+    YOUTUBE: 'YouTube',
+    LINKEDIN: 'LinkedIn',
+    TWITTER_X: 'Twitter / X',
+    LOCAL_SEO: 'Local SEO',
+  };
+  return labels[canonicalProviderKey(provider)] || null;
+}
+
+function normalizeProviderDashboardHeading(xml, provider = null) {
+  const normalizedProvider = canonicalProviderKey(provider);
+  const label = providerDashboardLabel(normalizedProvider);
+  return xml.replace(/<p:sp\b[\s\S]*?<\/p:sp>/g, (shape) => {
+    const text = cellText(shape);
+    const normalizedText = text.toLowerCase().replace(/[—–:]/g, '-').replace(/\s+/g, ' ').trim();
+    const normalizedLabel = label?.toLowerCase();
+    const simpleTitle = normalizedLabel && [normalizedLabel, `${normalizedLabel} dashboard`]
+      .includes(normalizedText.replace(/\s*-\s*/, ' '));
+    const isDashboardTitle = /\bdashboard\b/i.test(text)
+      && /facebook|instagram|google|meta|linkedin|youtube|twitter|tiktok/i.test(text);
+    if (!simpleTitle && !isDashboardTitle) return shape;
+    let normalized = simpleTitle ? setPowerPointText(shape, `${label} — Dashboard`) : shape;
+    const normalizeStyle = (tag, attributes, content = '') => {
+      const cleanAttributes = attributes.replace(/\s+(?:sz|b|i)="[^"]*"/g, '');
+      const normalizedAttributes = cleanAttributes + ' sz="2800" b="1"';
+      let styledContent = content.replace(/<a:solidFill>[\s\S]*?<\/a:solidFill>/,
+        '<a:solidFill><a:srgbClr val="142F61"/></a:solidFill>');
+      if (!/<a:solidFill>/.test(styledContent)) {
+        styledContent += '<a:solidFill><a:srgbClr val="142F61"/></a:solidFill>';
+      }
+      styledContent = styledContent.replace(/<a:latin\b[^>]*\/>/, '<a:latin typeface="Arial"/>');
+      if (!/<a:latin\b/.test(styledContent)) styledContent += '<a:latin typeface="Arial"/>';
+      return `<a:${tag}${normalizedAttributes}>${styledContent}</a:${tag}>`;
+    };
+    normalized = normalized
+      // Provider slide titles use the same white header surface so template
+      // variants do not carry a blue text-box highlight on just one platform.
+      .replace(/<p:spPr\b[\s\S]*?<\/p:spPr>/, (properties) =>
+        properties.replace(/<a:solidFill>[\s\S]*?<\/a:solidFill>/, '<a:noFill/>'))
+      .replace(/<a:(rPr|defRPr|endParaRPr)\b([^>]*)\/>/g,
+        (_match, tag, attributes) => normalizeStyle(tag, attributes))
+      .replace(/<a:(rPr|defRPr|endParaRPr)\b([^>]*)>([\s\S]*?)<\/a:\1>/g,
+        (_match, tag, attributes, content) => normalizeStyle(tag, attributes, content));
+    return normalized;
+  });
+}
+
 function setTableRowValues(row, values) {
+  const cells = tableCells(row);
+  const fontSizeCounts = new Map();
+  for (const cell of cells.slice(1)) {
+    const size = runFontSize(dominantTextRunStyle(cell));
+    if (size > 0) fontSizeCounts.set(size, (fontSizeCounts.get(size) || 0) + 1);
+  }
+  const sharedValueFontSize = [...fontSizeCounts.entries()]
+    .sort((left, right) => right[1] - left[1] || right[0] - left[0])[0]?.[0] || 0;
   let column = 0;
   return row.replace(/<a:tc\b[\s\S]*?<\/a:tc>/g, (cell) => {
-    const value = values[column++];
-    return value == null ? cell : setPowerPointText(cell, value);
+    const currentColumn = column++;
+    const value = values[currentColumn];
+    if (value == null) return cell;
+    const updated = setPowerPointText(cell, value);
+    return currentColumn > 0
+      ? normalizeTextFontSize(updated, sharedValueFontSize)
+      : updated;
   });
 }
 
@@ -632,7 +777,9 @@ function visitSlideElements(xml, slide, visit) {
       const result = row.replace(/<a:tc\b[\s\S]*?<\/a:tc>/g, (cell) => {
         const w = widths[column] || 0;
         const edited = namedRows && (rowIndex === 0 || (originalName && column === 0)) ? cell
-          : visit(cell, key + ':' + rowKey + ':' + column, { x, y, w, h: Number(height) });
+          : visit(cell, key + ':' + rowKey + ':' + column,
+            { x, y, w, h: Number(height) },
+            { table: element, rowIndex, columnIndex: column });
         x += w;
         column += 1;
         return edited;
@@ -647,12 +794,209 @@ function visitSlideElements(xml, slide, visit) {
 function editSlideElements(xml, slide, edits) {
   if (!edits || typeof edits !== 'object') return xml;
   return visitSlideElements(xml, slide, (element, key) => (
-    typeof edits[key] === 'string' ? setPowerPointText(element, edits[key].slice(0, 4000)) : element
+    typeof edits[key] === 'string' ? setPowerPointTextForEdit(element, edits[key].slice(0, 4000)) : element
   ));
 }
 
-async function describeEditableSlides(bytes) {
+function editableFieldBinding(xml, key, bounds, allShapes = [], element = '', tableCell = null) {
+  const title = slideTitle(xml).toLowerCase();
+  const cell = key.match(/^(\d+):(\d+):([^:]+):(\d+)$/);
+  const provider = slideProvider(xml);
+  if (cell) {
+    const row = Number(cell[3]);
+    const column = Number(cell[4]);
+    const tableFields = {
+      GOOGLE_BUSINESS_PROFILE: ['top_search_keyword', 'searches', 'optimization_done'],
+      GOOGLE_ADS: ['campaign', 'impr', 'clicks', 'conv', 'spend', 'cpl'],
+      META_ADS: ['campaign_ad_set', 'reach', 'clicks', 'leads', 'spend', 'cpl'],
+      LINKEDIN_ADS: ['campaign_group_campaign', 'impr', 'clicks', 'leads', 'spend', 'cpl'],
+    };
+    if (tableFields[provider] && row > 0 && tableFields[provider][column]) {
+      return { type: 'metric', provider, field: `${tableFields[provider][column]}_${row}` };
+    }
+    if (/creatives published/.test(title) && row > 0
+        && ['best_creative', 'platform', 'reach_views', 'engagement'][column]) {
+      return { type: 'metric', provider: 'CREATIVES_PUBLISHED',
+        field: `${['best_creative', 'platform', 'reach_views', 'engagement'][column]}_${row}` };
+    }
+    if (/channel summary/.test(title) && column > 0) {
+      const channels = { GMB: 'gmb', GBP: 'gmb', GOOGLE_BUSINESS_PROFILE: 'gmb',
+        GOOGLE_ADS: 'google_ads', META_ADS: 'meta_ads',
+        LINKEDIN_ADS: 'linkedin_ads', INSTAGRAM: 'instagram', FACEBOOK: 'facebook',
+        YOUTUBE: 'youtube', LINKEDIN: 'linkedin_organic', TWITTER_X: 'twitter_x' };
+      const channel = channels[String(cell[3]).toUpperCase()];
+      const field = ['impressions', 'clicks', 'leads_calls', 'spend', 'estimated_conversion_leads'][column - 1];
+      if (channel && field) return { type: 'summary', field: `${channel}_${field}` };
+    }
+    if (/next month plan/.test(title) && column >= 1 && column <= 3) {
+      const prefixes = {
+        GOOGLE_BUSINESS_PROFILE: 'gmb_gbp', GOOGLE_ADS: 'google_ads',
+        META_ADS: 'meta_ads', LINKEDIN_ADS: 'linkedin_ads',
+        INSTAGRAM: 'instagram', FACEBOOK: 'facebook', YOUTUBE: 'youtube',
+        LINKEDIN: 'linkedin_organic', TWITTER_X: 'twitter_x', CREATIVES: 'creatives',
+      };
+      const prefix = prefixes[String(cell[3]).toUpperCase()];
+      const field = ['action', 'owner', 'due'][column - 1];
+      if (prefix && field) {
+        return { type: 'metric', provider: 'NEXT_MONTH_PLAN', field: `${prefix}_${field}` };
+      }
+    }
+    // Bind nonstandard provider tables from their own header row so edits to
+    // provider-specific tables also reach the shared form data.
+    if (provider && tableCell?.table && tableCell.rowIndex > 0) {
+      const headerRow = tableCell.table.match(/<a:tr\b[^>]*>[\s\S]*?<\/a:tr>/)?.[0];
+      const header = headerRow && tableCells(headerRow)[tableCell.columnIndex];
+      const slug = cellText(header).toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+        || `column_${tableCell.columnIndex + 1}`;
+      return { type: 'metric', provider, field: `${slug}_${tableCell.rowIndex}` };
+    }
+  }
+  if (provider && CARD_METRIC_KEYS[provider]) {
+    const centerX = bounds.x + bounds.w / 2;
+    const centerY = bounds.y + bounds.h / 2;
+    const labels = allShapes.flatMap((shape) => {
+      const match = shape.match(/<p:cNvPr\b[^>]*\bname="Card ([^"]+)"/i);
+      if (!match) return [];
+      const point = elementBounds(shape);
+      return point ? [{ label: match[1], point }] : [];
+    });
+    const card = labels.find(({ point }) => centerX >= point.x - 120000
+      && centerX < point.x + point.w + 120000 && centerY >= point.y - 120000
+      && centerY < point.y + point.h + 120000);
+    const candidates = card && CARD_METRIC_KEYS[provider][normalCardLabel(card.label)];
+    if (candidates?.length) {
+      const formAliases = { search_impressions: 'search_impressions', total_impressions: 'search_impressions',
+        reach_impressions: 'impressions_reach_views', views: 'impressions_reach_views',
+        impressions: 'impressions', conversions_leads: 'conversions_leads', conversions: 'conversions_leads',
+        cost: 'spend', cost_per_lead: 'cost_per_lead', cpl: 'cost_per_lead',
+        estimated_leads: 'est_conversion_leads', avg_cpc: 'avg_cpc', average_cpc: 'avg_cpc',
+        watch_time: 'watch_time_hours', impression_ctr: 'impression_ctr', likes: 'likes_shares',
+        interactions: 'engagement', accounts_engaged: 'engagement', page_followers: 'page_followers',
+        stories: 'stories', photos_added: 'photos_added' };
+      let field = formAliases[candidates[0]] || candidates[0];
+      if (/vs last month/i.test(slideText(element))) field += '_vs_last_month';
+      return { type: 'metric', provider, field };
+    }
+  }
+  if (provider && /insights|next actions/i.test(slideText(element))) {
+    return { type: 'metric', provider, field: 'insights_next_actions' };
+  }
+  if (provider) {
+    const text = cellText(element).trim();
+    const ownPoint = elementBounds(element);
+    const providerLabel = providerDashboardLabel(provider)?.toLowerCase();
+    if (!text || !ownPoint || text.length > 100 || /\bdashboard\b/i.test(text)
+        || text.toLowerCase() === providerLabel) return null;
+    const centerX = ownPoint.x + ownPoint.w / 2;
+    const centerY = ownPoint.y + ownPoint.h / 2;
+    const labels = allShapes.flatMap((shape) => {
+      if (shape === element) return [];
+      const label = cellText(shape).trim();
+      const point = elementBounds(shape);
+      if (!label || !point || label.length > 48 || /\bdashboard\b/i.test(label)) return [];
+      const labelX = point.x + point.w / 2;
+      const labelY = point.y + point.h / 2;
+      const verticalGap = centerY - labelY;
+      const horizontalGap = centerX - labelX;
+      const above = verticalGap >= -2000 && verticalGap <= Math.max(500000, ownPoint.h * 2.4)
+        && Math.abs(horizontalGap) <= Math.max(650000, ownPoint.w * 1.5);
+      const left = horizontalGap >= 0 && horizontalGap <= Math.max(600000, ownPoint.w * 1.5)
+        && Math.abs(verticalGap) <= Math.max(300000, ownPoint.h);
+      if (!above && !left) return [];
+      return [{ label, score: Math.max(0, verticalGap) * 1.2 + Math.abs(horizontalGap) }];
+    }).sort((left, right) => left.score - right.score)[0];
+    if (labels) {
+      const labelKey = normalCardLabel(labels.label);
+      const known = CARD_METRIC_KEYS[provider]?.[labelKey]?.[0];
+      const field = known || labelKey.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      if (field) return { type: 'metric', provider, field };
+    }
+  }
+  if (/client monthly report/.test(title)) {
+    const x = bounds.x + bounds.w / 2;
+    const y = bounds.y + bounds.h / 2;
+    const labels = [['client / brand', 'CLIENT / BRAND'], ['report month', 'REPORT MONTH'],
+      ['date range', 'DATE RANGE'], ['prepared by', 'PREPARED BY']];
+    const ownText = slideText(element).trim();
+    const combinedLabel = labels.find(([label]) => {
+      const text = ownText.toLowerCase();
+      return text.startsWith(label + ' ') || text.startsWith(label + ':');
+    });
+    if (combinedLabel) return { type: 'cover', field: combinedLabel[1] };
+    const nearby = allShapes.flatMap((shape) => {
+      const text = slideText(shape).toLowerCase().trim();
+      const match = labels.find(([label]) => text === label || text.startsWith(label + ' '));
+      const point = elementBounds(shape);
+      if (!match || !point) return [];
+      const labelX = point.x + point.w / 2;
+      const labelY = point.y + point.h / 2;
+      if (labelY >= y || Math.abs(labelX - x) > Math.max(800000, bounds.w)) return [];
+      return [{ field: match[1], distance: Math.abs(labelX - x) + (y - labelY) * 1.5 }];
+    }).sort((left, right) => left.distance - right.distance)[0];
+    if (nearby && !labels.some(([label]) => slideText(element).toLowerCase().trim() === label)) {
+      return { type: 'cover', field: nearby.field };
+    }
+  }
+  return null;
+}
+
+function contextualEditableStyle(element, key, bounds, shapes, tableCell = null) {
+  const style = editableTextStyle(element);
+  if (tableCell?.table) {
+    const rows = [...tableCell.table.matchAll(/<a:tr\b[\s\S]*?<\/a:tr>/g)]
+      .map(([row]) => tableCells(row));
+    const rowIndex = Number(tableCell.rowIndex);
+    const columnIndex = Number(tableCell.columnIndex);
+    const row = rows[rowIndex] || [];
+    const siblings = [
+      ...row
+        .map((cell, index) => ({ cell, distance: Math.abs(index - columnIndex), priority: index === 0 ? 1 : 0 }))
+        .filter(({ distance }) => distance > 0)
+        .sort((left, right) => left.priority - right.priority || left.distance - right.distance),
+      ...rows
+        .filter((_cells, index) => index > 0 && index !== rowIndex)
+        .map((cells) => cells[columnIndex])
+        .filter(Boolean)
+        .map((cell) => ({ cell, distance: 100, priority: 0 })),
+    ];
+    const inherited = siblings
+      .map(({ cell }) => editableTextStyle(cell))
+      .find((candidate) => candidate.fontSize > 0);
+    if (inherited) {
+      for (const property of [
+        'fontSize', 'fontFamily', 'fontColor', 'bold', 'italic', 'textAlign', 'verticalAlign',
+      ]) {
+        if (style[property] == null && inherited[property] != null) {
+          style[property] = inherited[property];
+        }
+      }
+    }
+  }
+  if (key.split(':').length !== 2) return style;
+  const id = key.split(':')[1];
+  const centerX = bounds.x + bounds.w / 2;
+  const centerY = bounds.y + bounds.h / 2;
+  const containers = shapes.flatMap((shape) => {
+    const shapeId = shape.match(/<p:cNvPr\b[^>]*\bid="(\d+)"/)?.[1];
+    if (!shapeId || shapeId === id) return [];
+    const point = elementBounds(shape);
+    const fill = shape.match(/<p:spPr\b[\s\S]*?<a:solidFill>\s*<a:srgbClr\b[^>]*\bval="([0-9A-Fa-f]{6})"/i)?.[1];
+    if (!point || !fill || point.w * point.h <= bounds.w * bounds.h
+        || bounds.x < point.x - 2000 || bounds.y < point.y - 2000
+        || bounds.x + bounds.w > point.x + point.w + 2000
+        || bounds.y + bounds.h > point.y + point.h + 2000
+        || centerX < point.x || centerX > point.x + point.w
+        || centerY < point.y || centerY > point.y + point.h) return [];
+    return [{ fill, area: point.w * point.h }];
+  }).sort((left, right) => left.area - right.area);
+  const backgroundColor = containers[0]?.fill;
+  return backgroundColor ? { ...style, backgroundColor } : style;
+}
+
+async function describeEditableSlides(bytes, sourceBytes = bytes) {
   const zip = await JSZip.loadAsync(bytes);
+  const sourceZip = await JSZip.loadAsync(sourceBytes);
   const [presentation, relationships] = await Promise.all([
     zip.file('ppt/presentation.xml').async('string'),
     zip.file('ppt/_rels/presentation.xml.rels').async('string'),
@@ -662,11 +1006,23 @@ async function describeEditableSlides(bytes) {
   const height = Number(size?.[2] || 6858000);
   return Promise.all(presentationSlides(presentation, relationships).map(async ({ slidePath }) => {
     const xml = await zip.file(slidePath).async('string');
+    const sourceXml = sourceZip.file(slidePath) ? await sourceZip.file(slidePath).async('string') : xml;
     const slide = slidePath.match(/slide(\d+)\.xml$/)?.[1];
     const elements = [];
-    visitSlideElements(xml, slide, (element, key, bounds) => {
+    const shapes = [...xml.matchAll(/<p:sp\b[\s\S]*?<\/p:sp>/g)].map(([shape]) => shape);
+    const sourceShapes = new Map([...sourceXml.matchAll(/<p:sp\b[\s\S]*?<\/p:sp>/g)]
+      .map(([shape]) => [shape.match(/<p:cNvPr\b[^>]*\bid="(\d+)"/)?.[1], shape]));
+    visitSlideElements(xml, slide, (element, key, bounds, tableCell) => {
       if (bounds.w > 0 && bounds.h > 0) {
-        elements.push({ key, value: cellText(element),
+        const shapeId = key.split(':')[1];
+        const sourceText = slideText(sourceShapes.get(shapeId) || '');
+        const tokens = [...sourceText.matchAll(/\{\{\s*([a-z0-9_.-]+)\s*\}\}/gi)]
+          .map((match) => match[1]);
+        const binding = tokens.length === 1 ? { type: 'template', field: tokens[0] }
+          : editableFieldBinding(xml, key, bounds, shapes, element, tableCell);
+        elements.push({ key, value: cellText(element), style: contextualEditableStyle(element, key, bounds, shapes, tableCell),
+          ...(binding ? { binding } : {}),
+          sourceHeight: bounds.h,
           x: bounds.x / width, y: bounds.y / height, w: bounds.w / width, h: bounds.h / height });
       }
       return element;
@@ -766,10 +1122,19 @@ function applyLegacyCoverFields(xml, fields) {
   ];
   return xml.replace(/<p:sp\b[\s\S]*?<\/p:sp>/g, (shape) => {
     const mapping = mappings.find(([pattern]) => pattern.test(slideText(shape)));
-    if (!mapping || !/\[enter\]/i.test(shape)) return shape;
+    if (!mapping) return shape;
     const value = fields.get(mapping[1]);
     if (value == null || String(value).trim() === '') return shape;
-    return shape.replace(/\[enter\]/gi, escapeXml(String(value)));
+    const replacement = escapeXml(String(value));
+    if (/\[enter\]/i.test(shape)) {
+      return shape.replace(/\[enter\]/gi, replacement);
+    }
+    // Some legacy cover cards use the literal "Overall" as a default date
+    // range instead of a placeholder. Treat it as the editable value.
+    if (mapping[1] === 'date_range' && /\boverall\b/i.test(shape)) {
+      return shape.replace(/\boverall\b/gi, replacement);
+    }
+    return shape;
   });
 }
 
@@ -1064,7 +1429,7 @@ async function normalizeScreenshot(image) {
     const dimensions = imageDimensions(bytes, extension);
     return { bytes, extension, contentType: mimeType, ...dimensions };
   }
-  if (mimeType !== 'image/webp') {
+  if (mimeType !== 'image/webp' && mimeType !== 'image/svg+xml') {
     throw new Error(`Unsupported screenshot type for the PowerPoint template: ${mimeType}`);
   }
 
@@ -1075,12 +1440,13 @@ async function normalizeScreenshot(image) {
   });
   try {
     const page = await browser.newPage();
+    const svgLogo = mimeType === 'image/svg+xml';
     await page.setContent(
-      `<img src="data:image/webp;base64,${bytes.toString('base64')}" style="max-width:100%;max-height:100%">`,
+      `<body style="margin:0;background:transparent"><img src="data:${mimeType};base64,${bytes.toString('base64')}" style="${svgLogo ? 'width:512px;height:512px;object-fit:contain' : 'max-width:100%;max-height:100%'}"></body>`,
     );
     const imageElement = await page.$('img');
     await imageElement.evaluate((element) => element.decode());
-    const png = await imageElement.screenshot({ type: 'png' });
+    const png = await imageElement.screenshot({ type: 'png', omitBackground: true });
     await page.close();
     // Do not shadow the source `bytes` above. In JavaScript, the inner
     // declaration is in the temporal dead zone while setContent builds the
@@ -1195,10 +1561,27 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
   const creativeSlots = Array.from({ length: 8 }, (_, index) => `POSTER_${index + 1}`);
   let creativeSlotIndex = 0;
   const slides = presentationSlides(presentationXml, presentationRels);
+  const presentationSize = presentationXml.match(
+    /<p:sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/,
+  );
+  const slideWidth = Number(presentationSize?.[1] || 9144000);
+  const slideHeight = Number(presentationSize?.[2] || 6858000);
+  // Dashboard screenshots need enough room to be useful. Template image
+  // placeholders are often a narrow side panel, so use one centered report
+  // area on every provider page instead.
+  const centeredDashboardBox = '<p:cNvPr id="1"/><a:xfrm><a:off x="'
+    + Math.round(slideWidth * 0.06) + '" y="' + Math.round(slideHeight * 0.18)
+    + '"/><a:ext cx="' + Math.round(slideWidth * 0.88) + '" cy="'
+    + Math.round(slideHeight * 0.74) + '"/></a:xfrm>';
   let contentTypes = initialContentTypes;
   let imageNumber = 0;
+  const normalizedSources = new WeakMap();
   async function placeImage(source, slideNumber, provider, box) {
-    const image = await normalizeScreenshot(source);
+    let image = normalizedSources.get(source);
+    if (!image) {
+      image = await normalizeScreenshot(source);
+      if (image) normalizedSources.set(source, image);
+    }
     if (!image?.bytes) throw new Error('An uploaded report image could not be decoded.');
     const picture = await addSlideImage(zip, slideNumber, image, provider, box, ++imageNumber);
     contentTypes = ensureImageContentType(contentTypes, image.extension, image.contentType);
@@ -1245,6 +1628,84 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
     TWITTER_X: ['TWITTER_X', 'TWITTER', 'X'],
   };
   const removedSlideNodes = [];
+  const providerSlideNodes = new Map();
+  const providerLogoSources = new Map();
+  const providerLogoSlugs = {
+    FACEBOOK: 'facebook', INSTAGRAM: 'instagram', GOOGLE_ADS: 'google_ads',
+    GOOGLE_BUSINESS_PROFILE: 'google_business_profile', META_ADS: 'meta_ads',
+    LINKEDIN: 'linkedin', LINKEDIN_ADS: 'linkedin_ads', YOUTUBE: 'youtube',
+    TWITTER_X: 'twitter_x', GOOGLE_ANALYTICS: 'google_analytics',
+    GOOGLE_SEARCH_CONSOLE: 'google_search_console',
+  };
+  const providerBrandColors = {
+    FACEBOOK: '1877F2', INSTAGRAM: 'E1306C', GOOGLE_ADS: '4285F4',
+    GOOGLE_BUSINESS_PROFILE: '34A853', META_ADS: '0866FF',
+    LINKEDIN: '0A66C2', LINKEDIN_ADS: '0A66C2', YOUTUBE: 'FF0000',
+    TWITTER_X: '111111', GOOGLE_ANALYTICS: 'F9AB00',
+    GOOGLE_SEARCH_CONSOLE: '4285F4',
+  };
+  async function standardizeProviderLogo(xml, provider, slideNumber) {
+    const identity = canonicalProviderKey(provider);
+    const slug = providerLogoSlugs[identity];
+    if (!slug) return xml;
+    let source = providerLogoSources.get(identity);
+    if (source === undefined) {
+      const logoPath = path.resolve(__dirname, '../../Frontend/assets/report_providers', `${slug}.svg`);
+      source = fsSync.existsSync(logoPath)
+        ? { bytesBase64: fsSync.readFileSync(logoPath).toString('base64'), mimeType: 'image/svg+xml' }
+        : null;
+      providerLogoSources.set(identity, source);
+    }
+    if (!source) return xml;
+
+    // Reuse the template's top-left square logo position when it is an image.
+    // If the template omitted a logo, place the same badge at a stable header
+    // position. Removing the old image avoids stacking two different marks.
+    const pictureMatches = [...xml.matchAll(/<p:pic\b[\s\S]*?<\/p:pic>/g)];
+    const existingLogo = pictureMatches.find(([picture]) => {
+      const transform = picture.match(/<a:xfrm\b[^>]*>([\s\S]*?)<\/a:xfrm>/)?.[1];
+      const off = transform?.match(/<a:off\b[^>]*\bx="(\d+)"[^>]*\by="(\d+)"[^>]*\/>/);
+      const ext = transform?.match(/<a:ext\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"[^>]*\/>/);
+      if (!off || !ext) return false;
+      const x = Number(off[1]);
+      const y = Number(off[2]);
+      const width = Number(ext[1]);
+      const height = Number(ext[2]);
+      const ratio = width / Math.max(height, 1);
+      return x < slideWidth * 0.20 && y < slideHeight * 0.16
+        && width < slideWidth * 0.20 && height < slideHeight * 0.22
+        && ratio >= 0.65 && ratio <= 1.5;
+    });
+    let x = Math.round(slideWidth * 0.035);
+    let y = Math.round(slideHeight * 0.025);
+    let side = Math.round(slideHeight * 0.14);
+    if (existingLogo) {
+      const picture = existingLogo[0];
+      const transform = picture.match(/<a:xfrm\b[^>]*>([\s\S]*?)<\/a:xfrm>/)?.[1];
+      const off = transform.match(/<a:off\b[^>]*\bx="(\d+)"[^>]*\by="(\d+)"[^>]*\/>/);
+      const ext = transform.match(/<a:ext\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"[^>]*\/>/);
+      const width = Number(ext[1]);
+      const height = Number(ext[2]);
+      side = Math.min(width, height);
+      x = Number(off[1]) + Math.round((width - side) / 2);
+      y = Number(off[2]) + Math.round((height - side) / 2);
+      xml = xml.replace(picture, '');
+    }
+
+    const ids = [...xml.matchAll(/<p:cNvPr\b[^>]*\bid="(\d+)"/g)].map((match) => Number(match[1]));
+    const badgeId = Math.max(0, ...ids) + 1;
+    const logoId = badgeId + 1;
+    const color = providerBrandColors[identity] || '2563EB';
+    const badge = '<p:sp><p:nvSpPr><p:cNvPr id="' + badgeId + '" name="Provider brand"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+      + '<p:spPr><a:xfrm><a:off x="' + x + '" y="' + y + '"/><a:ext cx="' + side + '" cy="' + side
+      + '"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>'
+      + '<a:ln w="19050"><a:solidFill><a:srgbClr val="' + color + '"/></a:solidFill></a:ln></p:spPr></p:sp>';
+    const inset = Math.round(side * 0.16);
+    const logoBox = '<p:cNvPr id="' + logoId + '"/><a:xfrm><a:off x="' + (x + inset) + '" y="' + (y + inset)
+      + '"/><a:ext cx="' + (side - inset * 2) + '" cy="' + (side - inset * 2) + '"/></a:xfrm>';
+    const logo = await placeImage(source, slideNumber, identity + '_LOGO', logoBox);
+    return xml.replace('</p:spTree>', badge + logo + '</p:spTree>');
+  }
   for (const slide of slides) {
     const slideNumber = slide.slidePath.match(/slide(\d+)\.xml$/)?.[1];
     if (!slideNumber) throw new Error('The report template contains an invalid slide file name.');
@@ -1253,6 +1714,9 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
       ...slideText(xml).matchAll(/\{\{\s*screenshot\s*:\s*([^}]+?)\s*\}\}/gi),
     ].map((match) => providerKey(match[1])).filter(Boolean);
     const provider = slideProvider(xml);
+    if (provider && !providerSlideNodes.has(canonicalProviderKey(provider))) {
+      providerSlideNodes.set(canonicalProviderKey(provider), slide.node);
+    }
     const matchingProviderKeys = providerAliases[provider] || [provider];
     const hasActiveProvider = provider != null
       && matchingProviderKeys.some((key) => activeProviders.has(key));
@@ -1289,7 +1753,8 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
         ? imagesByProvider.get(key)?.find((image) => !placedImages.has(image))
         : creativeImages.find((image) =>
           posterNumber(providerKey(image.slot)) === posterNumber(slot) && !placedImages.has(image));
-      const picture = source ? await placeImage(source, slideNumber, key, shape) : '';
+      const imageBox = key.startsWith('CREATIVE_SHOWCASE_') ? shape : centeredDashboardBox;
+      const picture = source ? await placeImage(source, slideNumber, key, imageBox) : '';
       xml = removeLegacySlotDecorations(xml, shape, bounds, key, picture, source?.slot);
     }
     const shapePattern = /<p:sp\b[\s\S]*?<\/p:sp>/g;
@@ -1311,7 +1776,14 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
         continue;
       }
       const imageLabel = sourceImage.slot ? 'CREATIVE_SHOWCASE_' + providerKey(sourceImage.slot) : provider;
-      const picture = await placeImage(sourceImage, slideNumber, imageLabel, shapeMatch[0]);
+      const dashboardImage = provider !== 'CREATIVE_SHOWCASE'
+        && !provider.startsWith('CREATIVE_SHOWCASE_');
+      const picture = await placeImage(
+        sourceImage,
+        slideNumber,
+        imageLabel,
+        dashboardImage ? centeredDashboardBox : shapeMatch[0],
+      );
       xml = xml.replace(shapeMatch[0], picture);
     }
     const clientLogo = imagesByProvider.get('CLIENT_LOGO')?.[0];
@@ -1340,6 +1812,8 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
     xml = applyProviderMetricText(xml, fields);
     xml = applyConditionalShapes(xml, fields);
     xml = xmlTextTokenReplacement(xml, fields);
+    xml = normalizeProviderDashboardHeading(xml, provider);
+    if (provider) xml = await standardizeProviderLogo(xml, provider, slideNumber);
     zip.file(slide.slidePath, editSlideElements(xml, slideNumber, payload.powerPointEdits));
   }
   // Drop the removed provider slides from the presentation's slide list. Only
@@ -1350,10 +1824,22 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
     finalPresentationXml = finalPresentationXml.replace(node, '');
   }
   let finalPresentationRels = presentationRels;
-  const fallbackImages = [
-    ...(imagesByProvider.get('INSTAGRAM') || []).map((image) => ({ image, title: 'Instagram Dashboard' })),
-    ...creativeImages.map((image) => ({ image, title: 'Creative Showcase' })),
-  ].filter(({ image }) => !placedImages.has(image));
+  const providerInsertionNodes = new Map(providerSlideNodes);
+  // A template may not contain a {{SCREENSHOT:...}} frame for every
+  // dashboard. Do not silently omit those uploads from the editable preview
+  // (or the downloaded deck): create a labelled report page for every image
+  // that was not placed in its provider's template page.
+  const fallbackImages = [...imagesByProvider.entries()]
+    .filter(([provider]) => provider !== 'CLIENT_LOGO')
+    .flatMap(([provider, images]) => images.map((image) => ({
+      image,
+      title: provider === 'CREATIVE_SHOWCASE'
+        ? 'Creative Showcase'
+        : `${String(provider).split('_').map((part) =>
+          part === 'X' ? 'X' : part[0] + part.slice(1).toLowerCase(),
+        ).join(' ')} Dashboard`,
+    })))
+    .filter(({ image }) => !placedImages.has(image));
   if (fallbackImages.length) {
     const size = presentationXml.match(/<p:sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/);
     const width = Number(size?.[1] || 9144000);
@@ -1373,16 +1859,73 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
       finalPresentationRels = finalPresentationRels.replace('</Relationships>',
         '<Relationship Id="' + relation + '" Type="' + relationshipType
           + '/slide" Target="slides/' + name + '"/></Relationships>');
-      finalPresentationXml = finalPresentationXml.replace('</p:sldIdLst>',
-        '<p:sldId id="' + (++id) + '" r:id="' + relation + '"/></p:sldIdLst>');
+      const slideNode = '<p:sldId id="' + (++id) + '" r:id="' + relation + '"/>';
+      const providerKeyForImage = canonicalProviderKey(image.provider);
+      const insertionNode = providerInsertionNodes.get(providerKeyForImage);
+      if (insertionNode && finalPresentationXml.includes(insertionNode)) {
+        // Keep extra screenshots with their dashboard rather than collecting
+        // every fallback image at the end of the presentation.
+        finalPresentationXml = finalPresentationXml.replace(
+          insertionNode,
+          insertionNode + slideNode,
+        );
+        providerInsertionNodes.set(providerKeyForImage, slideNode);
+      } else {
+        finalPresentationXml = finalPresentationXml.replace(
+          '</p:sldIdLst>',
+          slideNode + '</p:sldIdLst>',
+        );
+      }
       contentTypes = contentTypes.replace('</Types>',
         '<Override PartName="/ppt/slides/' + name
           + '" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>');
       zip.file('ppt/slides/_rels/' + name + '.rels',
         '<Relationships xmlns="' + RELATIONSHIPS_NS + '">' + (layout || '') + '</Relationships>');
       const label = escapeXml(image.slot ? title + ' - ' + image.slot : title);
+      const providerIdentity = canonicalProviderKey(image.provider);
+      const providerName = providerDashboardLabel(providerIdentity)
+        || String(image.provider || '').replace(/_/g, ' ');
+      const brandColors = {
+        FACEBOOK: '1877F2', INSTAGRAM: 'E1306C', GOOGLE_ADS: '4285F4',
+        GOOGLE_BUSINESS_PROFILE: '34A853', META_ADS: '0866FF',
+        LINKEDIN: '0A66C2', LINKEDIN_ADS: '0A66C2', YOUTUBE: 'FF0000',
+        TWITTER_X: '111111', GOOGLE_ANALYTICS: 'F9AB00',
+        GOOGLE_SEARCH_CONSOLE: '4285F4',
+      };
+      const color = brandColors[providerIdentity] || '2563EB';
+      const badgeSize = Math.round(headingHeight * 0.68);
+      const badgeY = Math.round((headingHeight - badgeSize) / 2);
+      const logoPath = providerLogoSlugs[providerIdentity]
+        && path.resolve(__dirname, '../../Frontend/assets/report_providers', providerLogoSlugs[providerIdentity] + '.svg');
+      let logoSource = providerLogoSources.get(providerIdentity);
+      if (logoSource === undefined) {
+        logoSource = logoPath && fsSync.existsSync(logoPath)
+          ? { bytesBase64: fsSync.readFileSync(logoPath).toString('base64'), mimeType: 'image/svg+xml' }
+          : null;
+        providerLogoSources.set(providerIdentity, logoSource);
+      }
+      const brandBadge = '<p:sp><p:nvSpPr><p:cNvPr id="4" name="Provider brand"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+        + '<p:spPr><a:xfrm><a:off x="' + margin + '" y="' + badgeY + '"/><a:ext cx="' + badgeSize
+        + '" cy="' + badgeSize + '"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>'
+        + '<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="19050"><a:solidFill><a:srgbClr val="'
+        + color + '"/></a:solidFill></a:ln></p:spPr></p:sp>';
+      let brandLogo = '';
+      if (logoSource) {
+        const logoInset = Math.round(badgeSize * 0.16);
+        const logoBox = '<p:cNvPr id="5"/><a:xfrm><a:off x="' + (margin + logoInset)
+          + '" y="' + (badgeY + logoInset) + '"/><a:ext cx="' + (badgeSize - logoInset * 2)
+          + '" cy="' + (badgeSize - logoInset * 2) + '"/></a:xfrm>';
+        brandLogo = await placeImage(logoSource, number, providerIdentity + '_LOGO', logoBox);
+      } else {
+        const initial = escapeXml(providerName.slice(0, 1) || 'R');
+        brandLogo = '<p:sp><p:nvSpPr><p:cNvPr id="5" name="Provider initial"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
+          + '<p:spPr><a:xfrm><a:off x="' + margin + '" y="' + badgeY + '"/><a:ext cx="' + badgeSize
+          + '" cy="' + badgeSize + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
+          + '<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="2200" b="1"><a:solidFill><a:srgbClr val="'
+          + color + '"/></a:solidFill></a:rPr><a:t>' + initial + '</a:t></a:r></a:p></p:txBody></p:sp>';
+      }
       const heading = '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
-        + '<p:spPr><a:xfrm><a:off x="' + margin + '" y="0"/><a:ext cx="' + (width - 2 * margin)
+        + '<p:spPr><a:xfrm><a:off x="' + (margin + badgeSize + Math.round(margin * 0.35)) + '" y="0"/><a:ext cx="' + (width - 2 * margin - badgeSize)
         + '" cy="' + headingHeight + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
         + '<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:r><a:rPr sz="2800" b="1"/>'
         + '<a:t>' + label + '</a:t></a:r></a:p></p:txBody></p:sp>';
@@ -1391,13 +1934,14 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
         + '"/></a:xfrm>';
       const imageLabel = image.slot ? 'CREATIVE_SHOWCASE_' + providerKey(image.slot) : image.provider;
       const picture = await placeImage(image, number, imageLabel, box);
-      zip.file('ppt/slides/' + name,
+      const generatedSlide =
         '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
         + ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="' + relationshipType
         + '" showMasterSp="0"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>'
         + '<a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/>'
-        + '<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>' + heading + picture
-        + '</p:spTree></p:cSld></p:sld>');
+        + '<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>' + brandBadge + brandLogo + heading + picture
+        + '</p:spTree></p:cSld></p:sld>';
+      zip.file('ppt/slides/' + name, normalizeProviderDashboardHeading(generatedSlide, providerName));
     }
   }
   // Footer prompts live on the shared slide layout rather than individual
@@ -1513,7 +2057,9 @@ async function generateFromPowerPointTemplate(templateBytes, payload, format) {
     const rendererPath = pdfRendererPath();
     await runTool(
       rendererPath,
-      ['-png', '-r', '120', pdfPath, imagePrefix],
+      // 80 DPI keeps editor slides crisp at their on-screen size while
+      // materially reducing conversion time and the JSON image payload.
+      ['-png', '-r', format === 'editor' ? '80' : '120', pdfPath, imagePrefix],
       'Poppler pdftoppm',
     );
     const pageFiles = (await fs.readdir(directory))
@@ -1529,7 +2075,7 @@ async function generateFromPowerPointTemplate(templateBytes, payload, format) {
       pageFiles.map((name) => fs.readFile(path.join(directory, name))),
     );
     if (format === 'editor') {
-      const descriptions = await describeEditableSlides(filledTemplate);
+      const descriptions = await describeEditableSlides(filledTemplate, templateBytes);
       return images.map((image, index) => ({ ...descriptions[index], image: image.toString('base64') }));
     }
     return format === 'slides' ? images : buildDocxFromImages(images);

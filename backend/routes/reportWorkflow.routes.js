@@ -8,6 +8,8 @@ const { reportAccessType } = require('../lib/reportTaskAccess');
 const {
   addField,
   createDraft,
+  listClientDrafts,
+  deleteClientDraft,
   deleteField,
   deleteScreenshot,
   getHistory,
@@ -93,6 +95,8 @@ router.get('/templates/:templateId/pages', getTemplatePages);
 router.get('/history', getHistory);
 router.get('/clients/:clientId/workspace', getClientWorkspace);
 router.post('/drafts', createDraft);
+router.get('/drafts', listClientDrafts);
+router.delete('/drafts/:draftId', deleteClientDraft);
 router.get('/drafts/:draftId/data', getDraftData);
 router.put('/drafts/:draftId/data', saveDraftData);
 router.get('/drafts/:draftId/preview', getDraftPreview);

@@ -100,6 +100,7 @@ class _ReportDashboardScreenState extends State<ReportDashboardScreen> {
         builder: (_) => ClientsFullReportScreen(
           business: <String, dynamic>{
             ...business,
+            'startFreshReport': true,
             'canManageReports': AuthSession.isAdmin || widget.canReview,
           },
         ),
@@ -615,10 +616,12 @@ class _ClientReportHistoryScreenState extends State<ClientReportHistoryScreen> {
   Future<void> _newReport() async {
     final now = DateTime.now();
     final business = <String, dynamic>{
+      if (widget.client['id'] != null) 'id': widget.client['id'],
       'name': _name,
       'reportMonth': now.month,
       'reportYear': now.year,
       'existingReports': <dynamic>[],
+      'startFreshReport': true,
       'canManageReports': widget.canManageReports,
       if (widget.client['logoBase64'] != null)
         'companyLogoBase64': widget.client['logoBase64'],
@@ -640,6 +643,27 @@ class _ClientReportHistoryScreenState extends State<ClientReportHistoryScreen> {
     } catch (error) {
       _toast(error.toString());
     }
+  }
+
+  Future<void> _editReport(Map<String, dynamic> item) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ClientsFullReportScreen(business: <String, dynamic>{
+          'name': _name,
+          'reportMonth': item['report_month'],
+          'reportYear': item['report_year'],
+          'editHistoryId': item['id'],
+          'existingReports': <dynamic>[],
+          'canManageReports': widget.canManageReports,
+          if (widget.client['logoBase64'] != null)
+            'companyLogoBase64': widget.client['logoBase64'],
+          if (widget.client['logoMimeType'] != null)
+            'companyLogoMimeType': widget.client['logoMimeType'],
+        }),
+      ),
+    );
+    if (mounted) _refresh();
   }
 
   Future<void> _delete(Map<String, dynamic> item) async {
@@ -827,6 +851,7 @@ class _ClientReportHistoryScreenState extends State<ClientReportHistoryScreen> {
                     for (final item in reports)
                       _ReportTile(
                         item: item,
+                        onEdit: () => _editReport(item),
                         onDownload: () => _download(item),
                         onDelete: () => _delete(item),
                       ),
@@ -844,10 +869,12 @@ class _ClientReportHistoryScreenState extends State<ClientReportHistoryScreen> {
 class _ReportTile extends StatelessWidget {
   const _ReportTile({
     required this.item,
+    required this.onEdit,
     required this.onDownload,
     required this.onDelete,
   });
   final Map<String, dynamic> item;
+  final VoidCallback onEdit;
   final VoidCallback onDownload;
   final VoidCallback onDelete;
 
@@ -910,6 +937,12 @@ class _ReportTile extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          IconButton(
+            onPressed: onEdit,
+            icon: const Icon(Icons.edit_outlined),
+            color: _accent,
+            tooltip: 'Edit report',
           ),
           IconButton(
             onPressed: onDownload,

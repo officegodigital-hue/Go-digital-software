@@ -88,6 +88,8 @@ async function ensureFullReportExportSchema(db) {
     report_month TINYINT UNSIGNED NOT NULL,
     report_year SMALLINT UNSIGNED NOT NULL,
     payload LONGBLOB NOT NULL,
+    draft_id BIGINT UNSIGNED NULL,
+    content_version INT UNSIGNED NOT NULL DEFAULT 1,
     status VARCHAR(20) NOT NULL DEFAULT 'pending',
     submitted_by_user_id BIGINT UNSIGNED NULL,
     submitted_by_name VARCHAR(255) NOT NULL,
@@ -103,10 +105,41 @@ async function ensureFullReportExportSchema(db) {
     KEY idx_report_submissions_submitter (submitted_by_user_id, created_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 
+  let addedDraftLink = false;
+  for (const [column, definition] of [
+    ['draft_id', 'BIGINT UNSIGNED NULL'],
+    ['content_version', 'INT UNSIGNED NOT NULL DEFAULT 1'],
+  ]) {
+    const result = await db.query(`SHOW COLUMNS FROM report_submissions LIKE '${column}'`);
+    if (!Array.isArray(result?.[0]) || !result[0].length) {
+      await db.query(`ALTER TABLE report_submissions ADD COLUMN ${column} ${definition}`);
+      if (column === 'draft_id') addedDraftLink = true;
+    }
+  }
+  const draftIndex = await db.query("SHOW INDEX FROM report_submissions WHERE Key_name = 'idx_report_submissions_draft'");
+  if (!Array.isArray(draftIndex?.[0]) || !draftIndex[0].length) {
+    await db.query('ALTER TABLE report_submissions ADD INDEX idx_report_submissions_draft (draft_id, status)');
+  }
+
   const draftTables = await db.query(
     "SHOW TABLES LIKE 'report_workflow_drafts'",
   );
   if (Array.isArray(draftTables?.[0]) && draftTables[0].length) {
+    if (addedDraftLink) {
+      // Link existing submissions once, preserving ownership and company.
+      await db.query(`UPDATE report_submissions s
+        JOIN report_workflow_drafts d ON d.id = CASE
+          WHEN JSON_VALID(CONVERT(s.payload USING utf8mb4))
+          THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(CONVERT(s.payload USING utf8mb4), '$.draftId')) AS UNSIGNED)
+          ELSE NULL END
+          AND d.employee_id = s.submitted_by_user_id
+          AND d.client_name = s.company_name
+        SET s.draft_id = d.id WHERE s.draft_id IS NULL`);
+      await db.query(`UPDATE report_workflow_drafts d JOIN report_submissions s ON s.draft_id = d.id
+        SET d.status = 'approved' WHERE s.status = 'approved'`);
+      await db.query(`UPDATE report_workflow_drafts d JOIN report_submissions s ON s.draft_id = d.id
+        SET d.status = 'pending' WHERE s.status = 'pending' AND d.status <> 'approved'`);
+    }
     const draftDataColumn = await db.query(
       "SHOW COLUMNS FROM report_workflow_drafts LIKE 'report_data'",
     );

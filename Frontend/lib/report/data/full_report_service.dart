@@ -264,6 +264,7 @@ class FullReportService {
     required int templateId,
     required String reportingMonth,
     required String reportName,
+    bool startFresh = false,
   }) async {
     final response = await http.post(
       Uri.parse('$_apiBaseUrl/report-workflow/drafts'),
@@ -277,6 +278,7 @@ class FullReportService {
         'templateId': templateId,
         'reportingMonth': reportingMonth,
         'reportName': reportName,
+        'startFresh': startFresh,
       }),
     );
     final body = _decodeMap(response.body);
@@ -290,6 +292,42 @@ class FullReportService {
       throw const FullReportException('The report draft ID is invalid.');
     }
     return id;
+  }
+
+  Future<List<Map<String, dynamic>>> clientDrafts({
+    required String clientName,
+    int? clientId,
+    String? reportingMonth,
+  }) async {
+    final uri = Uri.parse('$_apiBaseUrl/report-workflow/drafts').replace(
+      queryParameters: {
+        'clientName': clientName,
+        if (clientId != null && clientId > 0) 'clientId': '$clientId',
+        if (reportingMonth != null) 'month': reportingMonth,
+      },
+    );
+    final response = await http.get(uri, headers: {'Authorization': _authHeader});
+    final body = _decodeMap(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw FullReportException(body['message']?.toString() ??
+          'Unable to load draft reports.');
+    }
+    return (body['drafts'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+  }
+
+  Future<void> deleteClientDraft(int draftId) async {
+    final response = await http.delete(
+      Uri.parse('$_apiBaseUrl/report-workflow/drafts/$draftId'),
+      headers: {'Authorization': _authHeader},
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final body = _decodeMap(response.body);
+      throw FullReportException(body['message']?.toString() ??
+          'Unable to delete the draft report.');
+    }
   }
 
   Future<List<Map<String, dynamic>>> reportDraftFields(int draftId) async {
@@ -325,6 +363,49 @@ class FullReportService {
     }
     final data = body['reportData'];
     return data is Map ? Map<String, dynamic>.from(data) : null;
+  }
+
+  Future<List<Map<String, dynamic>>> reportDraftScreenshots(int draftId) async {
+    final response = await http.get(
+      Uri.parse('$_apiBaseUrl/report-workflow/drafts/$draftId/screenshots'),
+      headers: {'Authorization': _authHeader, 'Accept': 'application/json'},
+    );
+    final body = _decodeMap(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw FullReportException(
+        body['message']?.toString() ?? 'Unable to load saved dashboard screenshots.',
+      );
+    }
+    final metadata = body['screenshots'];
+    if (metadata is! List) return <Map<String, dynamic>>[];
+    final restored = await Future.wait<Map<String, dynamic>?>(
+      metadata.whereType<Map>().map((raw) async {
+        final id = int.tryParse(raw['id']?.toString() ?? '');
+        if (id == null || id < 1) return null;
+        try {
+          final image = await http.get(
+            Uri.parse('$_apiBaseUrl/report-workflow/drafts/$draftId/screenshots/$id/image'),
+            headers: {
+              'Authorization': _authHeader,
+              'Accept': 'image/*',
+            },
+          );
+          if (image.statusCode < 200 || image.statusCode >= 300 || image.bodyBytes.isEmpty) {
+            return null;
+          }
+          return <String, dynamic>{
+            'provider': raw['provider_name']?.toString() ?? 'NEEDS_PROVIDER',
+            'bytesBase64': base64Encode(image.bodyBytes),
+            'mimeType': raw['mime_type']?.toString() ?? 'image/jpeg',
+            'originalFilename': raw['original_filename']?.toString() ?? 'saved_dashboard',
+          };
+        } catch (_) {
+          // Keep loading other images if one saved file is unavailable.
+          return null;
+        }
+      }),
+    );
+    return restored.whereType<Map<String, dynamic>>().toList();
   }
 
   Future<void> saveReportDraftData({
@@ -458,6 +539,7 @@ class FullReportService {
     required String company,
     required int month,
     required int year,
+    int? submissionId,
   }) async {
     final uri = Uri.parse('$_apiBaseUrl/report-export/submissions/status')
         .replace(
@@ -465,6 +547,7 @@ class FullReportService {
             'company': company,
             'month': '$month',
             'year': '$year',
+            if (submissionId != null) 'submissionId': '$submissionId',
           },
         );
     final response = await http.get(
@@ -511,6 +594,7 @@ class FullReportService {
     int id, {
     required bool approve,
     String? note,
+    int? expectedVersion,
   }) async {
     final response = await http.post(
       Uri.parse(
@@ -520,7 +604,7 @@ class FullReportService {
         'Authorization': 'Bearer ${AuthSession.requireToken()}',
         'Content-Type': 'application/json',
       },
-      body: jsonEncode({'note': note ?? ''}),
+      body: jsonEncode({'note': note ?? '', if (expectedVersion != null) 'expectedVersion': expectedVersion}),
     );
     final body = _decodeMap(response.body);
     if (response.statusCode < 200 ||
@@ -563,6 +647,17 @@ class FullReportService {
       throw FullReportException(result['message']?.toString() ?? 'Unable to open this report.');
     }
     return Map<String, dynamic>.from(result['reportData'] as Map);
+  }
+
+  Future<void> updatePendingSubmission(int id, Map<String, dynamic> reportData) async {
+    final response = await http.put(
+      Uri.parse('$_apiBaseUrl/report-export/submissions/$id'),
+      headers: {'Authorization': _authHeader, 'Content-Type': 'application/json'},
+      body: jsonEncode({'reportData': reportData}),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw FullReportException(_decodeMap(response.body)['message']?.toString() ?? 'Unable to save this pending report.');
+    }
   }
 
   Future<Uint8List> submissionPreviewBytes(int id) async {
@@ -667,6 +762,20 @@ class FullReportService {
       item['file_name']?.toString() ?? 'Client_Full_Report.$format',
       type,
     );
+  }
+
+  Future<Map<String, dynamic>> clientHistoryReportData(int id) async {
+    final response = await http.get(
+      Uri.parse('$_apiBaseUrl/report-export/client-history/$id/data'),
+      headers: {'Authorization': 'Bearer ${AuthSession.requireToken()}'},
+    );
+    final body = _decodeMap(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300 ||
+        body['reportData'] is! Map) {
+      throw FullReportException(body['message']?.toString() ??
+          'Unable to open this saved report for editing.');
+    }
+    return Map<String, dynamic>.from(body['reportData'] as Map);
   }
 
   Future<Uint8List> clientHistoryItemBytes(Map<String, dynamic> item) async {

@@ -64,7 +64,14 @@ function extractMetrics(text) {
 
 function extractProviderMetrics(text, provider) {
   const key = String(provider || '').toUpperCase();
-  const valueAfter = (label) => text.match(new RegExp(`${label}\\s*\\n?\\s*(?:[₹$€£]\\s*)?(\\d[\\d,.]*%?K?)`, 'i'))?.[1];
+  // Dashboard OCR can place the value above or below its label and may keep a
+  // currency symbol or K/M suffix. Check both common layouts before falling
+  // back to the generic metric reader.
+  const valueAfter = (label) => {
+    const number = '(?:[₹$€£]\\s*)?(\\d[\\d,.]*(?:%|[KMB])?)';
+    return text.match(new RegExp(`(?:${label})\\s*(?:\\n|:|\\s){1,4}${number}`, 'i'))?.[1]
+      || text.match(new RegExp(`${number}\\s*(?:\\n|:|\\s){1,4}(?:${label})`, 'i'))?.[1];
+  };
   if (key === 'GOOGLE ANALYTICS DASHBOARD' || key === 'GOOGLE ANALYTICS') {
     return {
       active_users: valueAfter('Active users'),
@@ -104,11 +111,83 @@ function extractProviderMetrics(text, provider) {
     };
   }
   if (key === 'FACEBOOK DASHBOARD') {
+    const number = '(\\d[\\d,.]*(?:[KMB])?)';
+    const labeledValue = (label) =>
+      text.match(new RegExp(`${label}\\s*[:\\n]?\\s*${number}`, 'i'))?.[1]
+      || text.match(new RegExp(`${number}\\s*(?:\\n|\\s){1,3}${label}`, 'i'))?.[1];
     return {
-      impressions_reach_views: text.match(/Views[\s\S]{0,40}?([\d,]+)\s*\+\s*[\d.]+%/i)?.[1],
-      three_second_views: text.match(/([\d,]+)\s*\+\s*[\d.]+%\s*\n?3-second views/i)?.[1],
-      one_minute_views: text.match(/([\d,]+)\s*[+-]\s*[\d.]+%\s*\n?1-minute views/i)?.[1],
-      watch_time: text.match(/([\d]+h\s*[\d]+m)\s*\+\s*[\d.]+%\s*\n?Watch time/i)?.[1],
+      impressions_reach_views: labeledValue('Views'),
+      three_second_views: labeledValue('3[- ]second views'),
+      one_minute_views: labeledValue('1[- ]minute views'),
+      watch_time: text.match(/([\d]+\s*h\s*[\d]+\s*m)\s*(?:↑|\+)?\s*[\d.]*%?/i)?.[1]
+        || labeledValue('Watch time'),
+      content_interactions: labeledValue('Content interactions'),
+      viewers: labeledValue('Viewers'),
+    };
+  }
+  if (key === 'META ADS DASHBOARD' || key === 'META ADS') {
+    return {
+      active_campaigns: valueAfter('Active campaigns?'),
+      reach_impressions: valueAfter('Reach|Impressions'),
+      frequency: valueAfter('Frequency'),
+      est_conversion_leads: valueAfter('Results|Conversions?|Leads?'),
+      ctr: valueAfter('CTR(?: \\(all\\))?'),
+      cpm: valueAfter('CPM'),
+      spend: valueAfter('Amount spent|Spend'),
+      leads: valueAfter('Leads?'),
+      cost_per_lead: valueAfter('Cost per (?:lead|result)'),
+      whatsapp_messages: valueAfter('Messaging conversations|WhatsApp'),
+      video_views: valueAfter('Video views'),
+    };
+  }
+  if (key === 'LINKEDIN ADS DASHBOARD' || key === 'LINKEDIN ADS') {
+    return {
+      active_campaigns: valueAfter('Active campaigns?'),
+      leads: valueAfter('Leads?'),
+      impressions: valueAfter('Impressions'),
+      cost_per_lead: valueAfter('Cost per lead'),
+      clicks: valueAfter('Clicks'),
+      est_conversion_leads: valueAfter('Conversions?'),
+      ctr: valueAfter('CTR'),
+      engagements: valueAfter('Engagements?'),
+      avg_cpc: valueAfter('Average CPC|Avg\\.? CPC'),
+      video_views: valueAfter('Video views'),
+      cpm: valueAfter('CPM'),
+      spend: valueAfter('Spend|Cost'),
+    };
+  }
+  if (key === 'YOUTUBE DASHBOARD' || key === 'YOUTUBE') {
+    return {
+      subscribers: valueAfter('Subscribers'),
+      new_subscribers: valueAfter('New subscribers'),
+      impressions: valueAfter('Impressions'),
+      impression_ctr: valueAfter('Impressions click-through rate|Impression CTR'),
+      watch_time_hours: valueAfter('Watch time'),
+      avg_view_duration: valueAfter('Average view duration'),
+      views: valueAfter('Views'),
+      likes_shares: valueAfter('Likes|Shares'),
+    };
+  }
+  if (key === 'LINKEDIN DASHBOARD' || key === 'LINKEDIN') {
+    return {
+      followers: valueAfter('Followers'),
+      new_followers: valueAfter('New followers'),
+      impressions: valueAfter('Impressions'),
+      engagement_rate: valueAfter('Engagement rate'),
+      reposts: valueAfter('Reposts'),
+      clicks: valueAfter('Clicks'),
+    };
+  }
+  if (key === 'TWITTER DASHBOARD' || key === 'TWITTER / X' || key === 'TWITTER/X') {
+    return {
+      followers: valueAfter('Followers'),
+      new_followers: valueAfter('New followers'),
+      posts_published: valueAfter('Posts?'),
+      impressions: valueAfter('Impressions'),
+      engagement_rate: valueAfter('Engagement rate'),
+      engagements: valueAfter('Engagements?'),
+      profile_visits: valueAfter('Profile visits'),
+      link_clicks: valueAfter('Link clicks'),
     };
   }
   return {};
@@ -131,6 +210,18 @@ function mapToPreviewFields(metrics, provider) {
   if (key === 'GOOGLE ADS DASHBOARD' || key === 'GOOGLE ADS') {
     if (result.avg_cpc && !result.average_cpc) result.average_cpc = result.avg_cpc;
     if (result.conversions_leads && !result.conversions) result.conversions = result.conversions_leads;
+  }
+  if (key === 'FACEBOOK DASHBOARD' || key === 'FACEBOOK') {
+    if (result.views && !result.impressions_reach_views) {
+      result.impressions_reach_views = result.views;
+    }
+    if (result.content_interactions && !result.engagement) {
+      result.engagement = result.content_interactions;
+    }
+    if (result.followers && !result.page_followers) result.page_followers = result.followers;
+    if (result.new_page_followers && !result.new_followers) {
+      result.new_followers = result.new_page_followers;
+    }
   }
   return result;
 }
@@ -293,7 +384,7 @@ function detectProvider(text, logos = [], activeProviders) {
   return { name: null, confidence: 0 };
 }
 
-async function analyzeDashboardImages(images, providerOverride, activeProviders) {
+async function analyzeDashboardImages(images, providerOverride, activeProviders, detectOnly = false) {
   const safeImages = Array.isArray(images)
     ? images.slice(0, 12).filter((image) =>
         typeof image?.base64 === 'string' && image.base64.length > 20)
@@ -372,14 +463,14 @@ async function analyzeDashboardImages(images, providerOverride, activeProviders)
       ? providerOverride
       : detected.name || '',
   );
-  const rawMetrics = Object.fromEntries(Object.entries({
+  const rawMetrics = detectOnly ? {} : Object.fromEntries(Object.entries({
     ...extractMetrics(text),
     ...extractProviderMetrics(text, provider),
   }).filter(([, value]) =>
     value !== undefined && value !== null && String(value).trim()));
   return {
-    metrics: mapToPreviewFields(rawMetrics, provider),
-    raw_text: text.slice(0, 8000),
+    metrics: detectOnly ? {} : mapToPreviewFields(rawMetrics, provider),
+    ...(detectOnly ? {} : { raw_text: text.slice(0, 8000) }),
     detected_provider: detected.name,
     provider_confidence: detected.confidence,
     detection_reason: detected.reason || null,
@@ -392,6 +483,7 @@ async function readDashboardOcr(req, res) {
       req.body?.images,
       req.body?.provider,
       req.body?.activeProviders ?? req.body?.active_providers,
+      req.body?.detectOnly === true || req.body?.detect_only === true,
     );
     return res.json({ success: true, ...result });
   } catch (error) {

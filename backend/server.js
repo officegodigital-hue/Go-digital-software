@@ -346,8 +346,11 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Attendance-Client', 'X-Attendance-Device-Id'],
 }));
-app.use(express.json({ limit: '60mb' }));
-app.use(express.urlencoded({ extended: true, limit: '60mb' }));
+// Report drafts and submissions may contain any number of dashboard images.
+// Do not impose an aggregate JSON body cap; individual image validation still
+// applies in the upload workflows.
+app.use(express.json({ limit: Infinity }));
+app.use(express.urlencoded({ extended: true, limit: Infinity }));
 
 // Duplicate `const db` removed from here!
 require('./jobs/day-planner-reminders')(db);

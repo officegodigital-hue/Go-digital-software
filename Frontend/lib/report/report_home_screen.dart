@@ -484,6 +484,7 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
         builder: (_) => ClientsFullReportScreen(
           business: <String, dynamic>{
             ...business,
+            'startFreshReport': true,
             'canManageReports': _canManage,
           },
         ),

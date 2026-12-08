@@ -1,6 +1,7 @@
 'use strict';
 
 const db = require('../config/db');
+const { createHash } = require('node:crypto');
 const { analyzeDashboardImages } = require('./dashboardOcr.controller');
 const {
   downloadFullReportPpt,
@@ -79,7 +80,7 @@ async function pagesForTemplate(templateId) {
   return extractPowerPointTemplatePages(Buffer.from(template.template_data));
 }
 
-async function requireDraft(req, draftId) {
+async function requireDraft(req, draftId, { readOnly = false } = {}) {
   const [rows] = await db.query(
     `SELECT id, client_id, client_name, template_id, employee_id,
             report_name, reporting_month, status
@@ -94,11 +95,20 @@ async function requireDraft(req, draftId) {
   if (!(await canAccessReportClient(db, req.user, draft.client_name))) {
     throw httpError(403, 'You no longer have a Task Manager assignment for this client.');
   }
+  if (!readOnly) {
+    const [approved] = await db.query(
+      "SELECT id FROM report_submissions WHERE draft_id = ? AND status = 'approved' LIMIT 1",
+      [draft.id],
+    );
+    if (draft.status === 'approved' || approved.length) {
+      throw httpError(409, 'This report has been approved and can no longer be edited.');
+    }
+  }
   return draft;
 }
 
 async function getDraftData(req, res) {
-  const draft = await requireDraft(req, req.params.draftId);
+  const draft = await requireDraft(req, req.params.draftId, { readOnly: true });
   const [rows] = await db.query(
     'SELECT report_data FROM report_workflow_drafts WHERE id = ? LIMIT 1',
     [draft.id],
@@ -129,17 +139,59 @@ async function saveDraftData(req, res) {
   if (!(await canEditReportPlatforms(db, req.user, draft.client_name, payloadPlatforms(reportData)))) {
     throw httpError(403, 'You can edit report data only for platforms assigned to you.');
   }
-  const serialized = JSON.stringify(reportData);
-  if (Buffer.byteLength(serialized, 'utf8') > 50 * 1024 * 1024) {
-    throw httpError(413, 'The saved report draft must be 50 MB or smaller.');
+  const period = draft.reporting_month instanceof Date
+    ? `${draft.reporting_month.getFullYear()}-${String(draft.reporting_month.getMonth() + 1).padStart(2, '0')}`
+    : String(draft.reporting_month).slice(0, 7);
+  const [reportYear, reportMonth] = period.split('-').map(Number);
+  const serialized = JSON.stringify({
+    ...reportData,
+    draftId: Number(draft.id),
+    clientId: Number(draft.client_id),
+    clientName: draft.client_name,
+    reportYear,
+    reportMonth,
+  });
+  const payload = Buffer.from(serialized);
+  const digest = createHash('sha256').update(payload).digest('hex');
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [[lockedDraft]] = await connection.query(
+      'SELECT status FROM report_workflow_drafts WHERE id = ? FOR UPDATE',
+      [draft.id],
+    );
+    if (!lockedDraft) throw httpError(404, 'Report draft not found.');
+    // Approval and saving use the same lock order. A save either reaches the
+    // pending review first, or is rejected once approval has frozen its data.
+    const [submissions] = await connection.query(
+      'SELECT id, status FROM report_submissions WHERE draft_id = ? ORDER BY id FOR UPDATE',
+      [draft.id],
+    );
+    if (lockedDraft.status === 'approved' || submissions.some((row) => row.status === 'approved')) {
+      throw httpError(409, 'This report has been approved and can no longer be edited.');
+    }
+    const pending = submissions.filter((row) => row.status === 'pending');
+    await connection.query(
+      `UPDATE report_workflow_drafts
+       SET report_data = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [payload, pending.length ? 'pending' : lockedDraft.status, draft.id],
+    );
+    for (const submission of pending) {
+      await connection.query(
+        `UPDATE report_submissions SET payload = ?, content_version = content_version + 1
+         WHERE id = ? AND status = 'pending' AND NOT (SHA2(payload, 256) <=> ?)`,
+        [payload, submission.id, digest],
+      );
+    }
+    await connection.commit();
+    return res.json({ success: true, status: pending.length ? 'pending' : lockedDraft.status });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
-  await db.query(
-    `UPDATE report_workflow_drafts
-     SET report_data = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ?`,
-    [serialized, draft.id],
-  );
-  return res.json({ success: true });
 }
 
 async function getTemplates(req, res) {
@@ -213,7 +265,7 @@ async function getClientWorkspace(req, res) {
 
   const submissionParams = [client.company_name, Number(month[1]), Number(month[2])];
   const [submissions] = await db.query(
-    `SELECT id, report_month, report_year, payload, status, created_at
+    `SELECT id, draft_id, report_month, report_year, payload, status, created_at
      FROM report_submissions
      WHERE company_name = ? AND report_year = ? AND report_month = ?
      ORDER BY created_at DESC`,
@@ -227,6 +279,9 @@ async function getClientWorkspace(req, res) {
     `SELECT id, report_name, status, created_at
      FROM report_workflow_drafts
      WHERE client_id = ? AND reporting_month = ?${draftFilter}
+       AND status IN ('draft', 'pending', 'submitted')
+       AND NOT EXISTS (SELECT 1 FROM report_submissions s
+                       WHERE s.draft_id = report_workflow_drafts.id AND s.status = 'approved')
      ORDER BY created_at DESC`,
     draftParams,
   );
@@ -260,12 +315,13 @@ async function getClientWorkspace(req, res) {
         status: String(submission.status || 'pending').toLowerCase(),
       };
     }),
-    ...drafts.map((draft) => ({
+    ...drafts.filter((draft) => !submissions.some((submission) =>
+      Number(submission.draft_id) === Number(draft.id))).map((draft) => ({
       id: Number(draft.id),
       name: draft.report_name,
       createdOn: draft.created_at,
       providers: [],
-      status: 'draft',
+      status: draft.status === 'submitted' ? 'pending' : draft.status,
     })),
     ...history.map((saved) => ({
       id: Number(saved.id),
@@ -279,7 +335,7 @@ async function getClientWorkspace(req, res) {
     total: reportRows.length,
     approved: reportRows.filter((report) => report.status === 'approved').length,
     pending: reportRows.filter((report) => report.status === 'pending').length,
-    drafts: reportRows.filter((report) => report.status === 'draft').length,
+    drafts: drafts.length,
   };
   const reports = selectedStatus === 'all'
     ? reportRows
@@ -336,15 +392,29 @@ async function createDraft(req, res) {
 
   const monthDate = `${match[1]}-${match[2]}-01`;
   const name = String(req.body?.reportName || `${clientName} report`).trim().slice(0, 255);
-  const [existingDrafts] = await db.query(
+  const [existingDrafts] = req.body?.startFresh === true ? [[]] : await db.query(
     `SELECT id FROM report_workflow_drafts
      WHERE client_id = ? AND client_name = ? AND template_id = ? AND employee_id = ?
        AND reporting_month = ? AND status = 'draft'
+       AND NOT EXISTS (SELECT 1 FROM report_submissions s
+                       WHERE s.draft_id = report_workflow_drafts.id AND s.status = 'approved')
      ORDER BY updated_at DESC LIMIT 1`,
     [resolvedClientId, clientName, templateId, req.user.id, monthDate],
   );
   if (existingDrafts[0]) {
     return res.status(200).json({ success: true, id: Number(existingDrafts[0].id) });
+  }
+  const draftClientScope = resolvedClientId > 0 ? ' AND client_id = ?' : '';
+  const [draftCountRows] = await db.query(
+    `SELECT COUNT(*) AS total FROM report_workflow_drafts
+     WHERE client_name = ? AND employee_id = ?
+       AND status IN ('draft', 'pending', 'submitted')${draftClientScope}
+       AND NOT EXISTS (SELECT 1 FROM report_submissions s
+                       WHERE s.draft_id = report_workflow_drafts.id AND s.status = 'approved')`,
+    [clientName, req.user.id, ...(resolvedClientId > 0 ? [resolvedClientId] : [])],
+  );
+  if (Number(draftCountRows[0]?.total || 0) >= 3) {
+    throw httpError(409, 'This company already has 3 draft reports. Delete a previous draft before creating another.');
   }
   const [result] = await db.query(
     `INSERT INTO report_workflow_drafts
@@ -355,8 +425,116 @@ async function createDraft(req, res) {
   return res.status(201).json({ success: true, id: Number(result.insertId) });
 }
 
+async function listClientDrafts(req, res) {
+  await ensureReportWorkflowSchemaOnce(db);
+  const clientName = String(req.query.clientName || '').trim();
+  const clientId = Number(req.query.clientId);
+  const month = String(req.query.month || '');
+  if (!clientName || (req.query.clientId != null &&
+      (!Number.isSafeInteger(clientId) || clientId < 1)) ||
+      (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))) {
+    throw httpError(400, 'Choose a valid client and reporting month.');
+  }
+  if (!(await canAccessReportClient(db, req.user, clientName))) {
+    throw httpError(403, 'You do not have access to this client.');
+  }
+  const [drafts] = await db.query(
+    `SELECT d.id, d.report_name, d.reporting_month, d.updated_at, d.report_data, d.status,
+            (SELECT s.id FROM report_submissions s WHERE s.draft_id = d.id
+             ORDER BY s.id DESC LIMIT 1) AS submission_id,
+            (SELECT s.status FROM report_submissions s WHERE s.draft_id = d.id
+             ORDER BY s.id DESC LIMIT 1) AS submission_status
+     FROM report_workflow_drafts d
+     WHERE d.client_name = ? AND d.status IN ('draft', 'pending', 'submitted') AND d.employee_id = ?
+       AND NOT EXISTS (SELECT 1 FROM report_submissions s WHERE s.draft_id = d.id AND s.status = 'approved')
+       ${clientId > 0 ? 'AND d.client_id = ?' : ''}
+       ${month ? 'AND d.reporting_month = ?' : ''}
+     ORDER BY d.updated_at DESC, d.id DESC`,
+    [clientName, req.user.id,
+      ...(clientId > 0 ? [clientId] : []),
+      ...(month ? [`${month}-01`] : [])],
+  );
+  return res.json({
+    success: true,
+    drafts: drafts.map((draft) => {
+      let providers = [];
+      let providerProgress = [];
+      let workflowState = {};
+      try {
+        const data = JSON.parse(draft.report_data?.toString('utf8') || '{}');
+        if (data.workflowState && typeof data.workflowState === 'object') {
+          workflowState = data.workflowState;
+        }
+        const screenshots = Array.isArray(data.screenshots) ? data.screenshots : [];
+        const snapshots = Array.isArray(data.snapshots) ? data.snapshots : [];
+        providerProgress = Array.isArray(data.providerProgress)
+          ? data.providerProgress.filter((item) => item && item.provider)
+          : [];
+        providers = [...new Set([
+          ...providerProgress.map((item) => item.provider),
+          ...(Array.isArray(data.providers) ? data.providers.map((entry) =>
+            typeof entry === 'string' ? entry : entry?.provider) : []),
+          ...(Array.isArray(data.selectedProviders) ? data.selectedProviders : []),
+          ...screenshots.map((entry) => entry?.provider),
+          ...snapshots.map((entry) => entry?.provider),
+        ].filter(Boolean))];
+        if (!providerProgress.length) {
+          providerProgress = providers.map((provider) => {
+            const uploaded = screenshots.some((item) => item?.provider === provider);
+            const hasValues = snapshots.some((item) => item?.provider === provider);
+            return {
+              provider,
+              status: uploaded && hasValues ? 'reviewed' : uploaded ? 'uploaded' : hasValues ? 'values entered' : 'selected',
+            };
+          });
+        }
+      } catch (_) {}
+      return {
+        ...draft,
+        status: draft.submission_status === 'pending' || draft.status === 'submitted' ? 'pending' : draft.status,
+        submissionId: draft.submission_id == null ? null : Number(draft.submission_id),
+        can_edit: true,
+        report_data: undefined,
+        providers,
+        providerProgress,
+        workflowState,
+      };
+    }),
+  });
+}
+
+async function deleteClientDraft(req, res) {
+  const draft = await requireDraft(req, req.params.draftId);
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [[current]] = await connection.query(
+      'SELECT status FROM report_workflow_drafts WHERE id = ? FOR UPDATE',
+      [draft.id],
+    );
+    const [submitted] = await connection.query(
+      "SELECT id FROM report_submissions WHERE draft_id = ? AND status IN ('pending', 'approved') FOR UPDATE",
+      [draft.id],
+    );
+    if (!current) throw httpError(404, 'Report draft not found.');
+    if (current.status !== 'draft' || submitted.length) {
+      throw httpError(409, 'A report awaiting approval or already approved cannot be deleted here.');
+    }
+    await connection.query('DELETE FROM report_workflow_fields WHERE draft_id = ?', [draft.id]);
+    await connection.query('DELETE FROM report_workflow_screenshots WHERE draft_id = ?', [draft.id]);
+    await connection.query('DELETE FROM report_workflow_drafts WHERE id = ?', [draft.id]);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  return res.json({ success: true });
+}
+
 async function listScreenshots(req, res) {
-  await requireDraft(req, req.params.draftId);
+  await requireDraft(req, req.params.draftId, { readOnly: true });
   const [screenshots] = await db.query(
     `SELECT id, original_filename, mime_type, provider_name,
             provider_confidence, template_page_id, ocr_status, ocr_error, created_at
@@ -540,7 +718,7 @@ async function updateScreenshot(req, res) {
 }
 
 async function readScreenshot(req, res) {
-  await requireDraft(req, req.params.draftId);
+  await requireDraft(req, req.params.draftId, { readOnly: true });
   const [rows] = await db.query(
     `SELECT original_filename, mime_type, image_data
      FROM report_workflow_screenshots WHERE id = ? AND draft_id = ? LIMIT 1`,
@@ -567,7 +745,7 @@ async function deleteScreenshot(req, res) {
 }
 
 async function listFields(req, res) {
-  await requireDraft(req, req.params.draftId);
+  await requireDraft(req, req.params.draftId, { readOnly: true });
   const [fields] = await db.query(
     `SELECT id, screenshot_id, template_page_id, provider_name,
             source_label, extracted_value, override_label, override_value
@@ -578,7 +756,7 @@ async function listFields(req, res) {
 }
 
 async function getDraftPreview(req, res) {
-  const draft = await requireDraft(req, req.params.draftId);
+  const draft = await requireDraft(req, req.params.draftId, { readOnly: true });
   const [screenshots] = await db.query(
     `SELECT id, original_filename, provider_name, template_page_id, ocr_status
      FROM report_workflow_screenshots
@@ -688,6 +866,18 @@ async function replaceDraftFields(req, res) {
   const connection = await db.getConnection();
   try {
     await connection.beginTransaction();
+    const [[current]] = await connection.query(
+      'SELECT status FROM report_workflow_drafts WHERE id = ? FOR UPDATE',
+      [draft.id],
+    );
+    const [approved] = await connection.query(
+      "SELECT id FROM report_submissions WHERE draft_id = ? AND status = 'approved' FOR UPDATE",
+      [draft.id],
+    );
+    if (!current) throw httpError(404, 'Report draft not found.');
+    if (current.status === 'approved' || approved.length) {
+      throw httpError(409, 'This report has been approved and can no longer be edited.');
+    }
     await connection.query(
       'DELETE FROM report_workflow_fields WHERE draft_id = ? AND screenshot_id IS NULL',
       [draft.id],
@@ -848,14 +1038,14 @@ async function readyDraftPayload(draft) {
 async function submitDraft(req, res) {
   const draft = await requireDraft(req, req.params.draftId);
   const delegated = Object.create(req);
-  delegated.body = await readyDraftPayload(draft);
+  delegated.body = { ...await readyDraftPayload(draft), draftId: Number(draft.id) };
   return submitReportForApproval(delegated, res);
 }
 
 async function exportDraft(req, res) {
-  const draft = await requireDraft(req, req.params.draftId);
+  const draft = await requireDraft(req, req.params.draftId, { readOnly: true });
   const delegated = Object.create(req);
-  delegated.body = await readyDraftPayload(draft);
+  delegated.body = { ...await readyDraftPayload(draft), draftId: Number(draft.id) };
   delegated.params = { ...req.params, format: req.params.format };
   return downloadFullReportPpt(delegated, res);
 }
@@ -863,6 +1053,8 @@ async function exportDraft(req, res) {
 module.exports = {
   addField,
   createDraft,
+  listClientDrafts,
+  deleteClientDraft,
   deleteField,
   deleteScreenshot,
   getDraftData,

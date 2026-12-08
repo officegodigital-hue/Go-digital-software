@@ -3,6 +3,7 @@ const router = express.Router();
 
 // Import controllers
 const { readDashboardOcr } = require('../controllers/dashboardOcr.controller');
+const { generateNextMonthPlan } = require('../controllers/nextMonthPlan.controller');
 const {
   downloadFullReportPpt,
   saveClientProfile,
@@ -11,6 +12,7 @@ const {
   getAssignedReportClients,
   getClientReportHistory,
   downloadClientReportHistory,
+  getClientReportHistoryData,
   deleteClientReportHistory,
   getReportTemplate,
   submitReportForApproval,
@@ -18,6 +20,7 @@ const {
   latestSubmissionStatus,
   previewSubmission,
   editRejectedSubmission,
+  updatePendingSubmission,
   previewReport,
   approveSubmission,
   rejectSubmission,
@@ -66,7 +69,8 @@ const { reportAccessType } = require('../lib/reportTaskAccess');
 // admins) able to use the rest of the app. Skip the entire router for any path
 // that is not a report path, so those requests fall through to their own routes.
 router.use((req, res, next) => {
-  if (!req.path.startsWith('/report-export') && !req.path.startsWith('/dashboard-ocr')) {
+  if (!req.path.startsWith('/report-export') && !req.path.startsWith('/dashboard-ocr')
+      && req.path !== '/ai/next-month-plan') {
     return next('router');
   }
   return next();
@@ -90,6 +94,7 @@ router.use(async (req, res, next) => {
 
 // 1. Dashboard OCR reading route
 router.post('/dashboard-ocr/read', readDashboardOcr);
+router.post('/ai/next-month-plan', generateNextMonthPlan);
 
 // 2. Report document export route (pptx, docx, pdf)
 router.post('/report-export/full-report/:format', downloadFullReportPpt);
@@ -106,6 +111,7 @@ router.get('/report-export/assigned-clients', getAssignedReportClients);
 // 4. Client report history (list / download / delete)
 router.get('/report-export/client-history', getClientReportHistory);
 router.get('/report-export/client-history/:id/download', downloadClientReportHistory);
+router.get('/report-export/client-history/:id/data', getClientReportHistoryData);
 router.delete('/report-export/client-history/:id', deleteClientReportHistory);
 
 // 5. Shared report template
@@ -121,6 +127,7 @@ router.get('/report-export/submissions', listSubmissions);
 router.get('/report-export/submissions/status', latestSubmissionStatus);
 router.get('/report-export/submissions/:id/preview.pdf', previewSubmission);
 router.get('/report-export/submissions/:id/edit', editRejectedSubmission);
+router.put('/report-export/submissions/:id', updatePendingSubmission);
 router.get('/report-export/submissions/:id/download/:format', previewSubmission);
 router.post('/report-export/submissions/:id/approve', approveSubmission);
 router.post('/report-export/submissions/:id/reject', rejectSubmission);

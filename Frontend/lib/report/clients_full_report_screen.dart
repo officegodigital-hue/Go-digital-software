@@ -25,6 +25,37 @@ String _templateFieldKey(dynamic value) =>
     value?.toString().trim().toLowerCase() ?? '';
 
 class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
+  int? _editingSubmissionId;
+  bool _loadingReport = true;
+  bool _reportLocked = false;
+  Timer? _approvalTimer;
+
+  void _lockApprovedReport() {
+    if (!mounted) return;
+    _draftSaveTimer?.cancel();
+    _approvalTimer?.cancel();
+    setState(() => _reportLocked = true);
+  }
+
+  void _checkApprovalError(Object error) {
+    if (RegExp('approved|read-only|no longer be edited', caseSensitive: false).hasMatch('$error')) {
+      _lockApprovedReport();
+    }
+  }
+
+  Future<void> _checkApproval() async {
+    final id = _editingSubmissionId;
+    if (id == null || _reportLocked || !mounted) return;
+    final period = _reportingMonth.split('-');
+    try {
+      final status = await reportService.submissionStatus(
+        company: widget.business['name']?.toString() ?? '',
+        month: int.parse(period[1]), year: int.parse(period[0]), submissionId: id,
+      );
+      if (status?['status'] == 'approved') _lockApprovedReport();
+    } catch (_) { /* Writes independently enforce the approval lock. */ }
+  }
+
   String get _reportingMonth {
     final now = DateTime.now();
     final month =
@@ -36,9 +67,28 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
     return '$year-${month.toString().padLeft(2, '0')}';
   }
 
+  String get _defaultReportMonthLabel {
+    final now = DateTime.now();
+    final month = int.tryParse(widget.business['reportMonth']?.toString() ?? '') ?? now.month;
+    final year = int.tryParse(widget.business['reportYear']?.toString() ?? '') ?? now.year;
+    const months = <String>[
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    return month >= 1 && month <= 12 ? '${months[month - 1]} $year' : '$year';
+  }
+
+  String get _uploadStepSubtitle => widget.business['resumeDraftId'] != null
+      ? 'Saved dashboard screenshots are restored. Add more or continue to review the report.'
+      : 'Add screenshots, then continue to review the report.';
+
   Future<void> _loadTemplateFields() async {
     final templateFuture = _activeTemplateFuture;
     try {
+      if (widget.business['editHistoryId'] != null) {
+        _lockApprovedReport();
+        return;
+      }
       final template = await templateFuture;
       final templateId = (template?['id'] as num?)?.toInt();
       if (templateId == null || templateId < 1) {
@@ -52,7 +102,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
         return;
       }
 
-      final fields = await reportService.reportTemplateFields(templateId);
+      final fieldsFuture = reportService.reportTemplateFields(templateId);
       final rawClientId =
           widget.business['id'] ?? widget.business['businessId'];
       final clientId = int.tryParse(rawClientId?.toString() ?? '');
@@ -61,21 +111,68 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
       int? draftId;
       var draftFields = <Map<String, dynamic>>[];
       Map<String, dynamic>? reportDraftData;
-      if (clientName.isNotEmpty) {
-        draftId = await reportService.openReportDraft(
+      if (_editingSubmissionId != null) {
+        reportDraftData = await reportService.rejectedSubmissionData(_editingSubmissionId!);
+        draftId = int.tryParse(reportDraftData['draftId']?.toString() ?? '');
+        if (draftId != null) draftFields = await reportService.reportDraftFields(draftId);
+      } else if (clientName.isNotEmpty) {
+        final resumeDraftId = int.tryParse(
+          widget.business['resumeDraftId']?.toString() ?? '',
+        );
+        final fresh = widget.business['startFreshReport'] == true;
+        draftId = resumeDraftId ?? _reportDraftId ?? await reportService.openReportDraft(
           clientId: clientId != null && clientId > 0 ? clientId : null,
           clientName: clientName,
           templateId: templateId,
           reportingMonth: _reportingMonth,
           reportName: '$clientName report',
+          startFresh: fresh,
         );
-        draftFields = await reportService.reportDraftFields(draftId);
-        final revision = widget.business['reviseSubmissionId'];
-        reportDraftData = revision is int
-            ? await reportService.rejectedSubmissionData(revision)
-            : await reportService.reportDraftData(draftId);
+        final reportDataFuture = fresh && _reportDraftId == null
+            ? Future<Map<String, dynamic>?>.value(null)
+            : reportService.reportDraftData(draftId);
+        final draftLoad = await Future.wait<dynamic>([
+          reportService.reportDraftFields(draftId),
+          reportDataFuture,
+        ]);
+        draftFields = List<Map<String, dynamic>>.from(draftLoad[0] as List);
+        reportDraftData = draftLoad[1] as Map<String, dynamic>?;
+        final historyId = int.tryParse(
+          widget.business['editHistoryId']?.toString() ?? '',
+        );
+        if (historyId != null && historyId > 0) {
+          final historical = await reportService.clientHistoryReportData(historyId);
+          // Older history records omitted screenshot bytes. The draft for the
+          // same client and month may still retain them.
+          final savedImages = historical['screenshots'];
+          if (savedImages is! List || !savedImages.any((image) =>
+              image is Map && image['bytesBase64']?.toString().isNotEmpty == true)) {
+            historical['screenshots'] = reportDraftData?['screenshots'] ?? const [];
+          }
+          reportDraftData = historical;
+        }
+        if (resumeDraftId != null) {
+          final savedScreenshots = reportDraftData?['screenshots'];
+          final hasEmbeddedImages = savedScreenshots is List &&
+              savedScreenshots.any((image) =>
+                  image is Map &&
+                  image['bytesBase64']?.toString().isNotEmpty == true);
+          if (!hasEmbeddedImages) {
+            try {
+              final storedImages = await reportService.reportDraftScreenshots(resumeDraftId);
+              if (storedImages.isNotEmpty) {
+                final restoredData = reportDraftData ?? <String, dynamic>{};
+                restoredData['screenshots'] = storedImages;
+                reportDraftData = restoredData;
+              }
+            } catch (_) {
+              // Older drafts may have no separately stored screenshot files.
+            }
+          }
+        }
       }
 
+      final fields = await fieldsFuture;
       final values = <String, String>{};
       for (final record in draftFields) {
         final key = _templateFieldKey(
@@ -116,18 +213,50 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
         _reportDraftId = draftId;
         _templateFieldsError = null;
         if (reportDraftData != null) {
-          review = true;
-          _templateView = false;
+          final savedWorkflow = reportDraftData['workflowState'];
+          final workflow = savedWorkflow is Map
+              ? Map<String, dynamic>.from(savedWorkflow)
+              : const <String, dynamic>{};
+          // Resuming a draft always opens Dashboard uploads first so saved
+          // images can be reviewed, replaced, or supplemented before preview.
+          final resumingDraft = widget.business['resumeDraftId'] != null;
+          review = !resumingDraft &&
+              widget.business['editHistoryId'] != null;
+          _templateView = workflow['view'] != 'form';
+          if (widget.business['editHistoryId'] != null) _templateView = true;
+          final hasUnassignedScreenshots = _hasUnassignedScreenshots;
+          _providersDetected = !hasUnassignedScreenshots &&
+              (workflow['providersDetected'] == true ||
+                  workflow['providersDetected'] == 'true' ||
+                  _hasAssignedDashboardUploads);
+          _uploadsRead = !hasUnassignedScreenshots &&
+              (workflow['uploadsRead'] == true ||
+                  workflow['uploadsRead'] == 'true');
           _continueFromHistory = true;
         }
       });
+      if (review) _refreshTemplatePreview();
     } catch (error) {
       if (!mounted || templateFuture != _activeTemplateFuture) return;
+      _checkApprovalError(error);
       setState(() => _templateFieldsError = '$error');
+    } finally {
+      if (mounted) setState(() => _loadingReport = false);
     }
   }
 
   void _restoreReportDraftData(Map<String, dynamic> reportData) {
+    final savedManualFields = reportData['manualFields'];
+    if (savedManualFields is Map) {
+      for (final entry in savedManualFields.entries) {
+        final section = entry.key.toString();
+        final fields = entry.value;
+        if (fields is List) {
+          manualFields.putIfAbsent(section, () => <String>{})
+            ..addAll(fields.map((field) => field.toString()));
+        }
+      }
+    }
     final snapshots = reportData['snapshots'];
     if (snapshots is List) {
       for (final rawSnapshot in snapshots.whereType<Map>()) {
@@ -181,10 +310,15 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
         if (base64 == null || base64.isEmpty) continue;
         final image = XFile.fromData(
           base64Decode(base64),
-          name: 'saved_report_image',
+          name: screenshot['originalFilename']?.toString() ?? 'saved_report_image',
           mimeType: screenshot['mimeType']?.toString() ?? 'image/jpeg',
         );
         final provider = screenshot['provider']?.toString() ?? '';
+        if (provider.toUpperCase() == 'NEEDS_PROVIDER' ||
+            provider.toLowerCase() == _needsProvider.toLowerCase()) {
+          uploads.putIfAbsent(_needsProvider, () => <XFile>[]).add(image);
+          continue;
+        }
         if (provider.toUpperCase() == 'CREATIVE_SHOWCASE') {
           final slot = screenshot['slot']?.toString();
           if (slot != null && creativeShowcaseSlots.contains(slot)) {
@@ -628,13 +762,29 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
   // the upload page so they can verify the assigned provider before opening
   // Preview/Edit; the next button then only navigates and never re-runs OCR.
   bool _providersDetected = false;
+  bool _uploadsRead = false;
   // Preview/Edit view mode: false = form fields, true = the rendered PPTX template.
   bool _templateView = true;
   Future<List<Map<String, dynamic>>>? _templatePreviewFuture;
+  List<Map<String, dynamic>> _templatePreviewSlides = const [];
   final _powerPointEdits = <String, String>{};
   Set<String>? _powerPointProviderSelection;
   bool _savingPowerPoint = false;
+  bool _passingReport = false;
+  bool _generatingNextMonthPlan = false;
+  bool _savePowerPointAgain = false;
+  Completer<void>? _savePowerPointDone;
+  Timer? _editPreviewTimer;
+  Timer? _draftSaveTimer;
   String? extractingProvider;
+
+  @override
+  void dispose() {
+    _approvalTimer?.cancel();
+    _editPreviewTimer?.cancel();
+    _draftSaveTimer?.cancel();
+    super.dispose();
+  }
 
   // Mandatory, non-provider sections that always appear regardless of what the
   // admin assigned.
@@ -675,8 +825,21 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
 
   List<String> get _uploadProviderSections => <String>[
     ..._visibleProviders,
+    ...providers.where((provider) =>
+        !_visibleProviders.contains(provider) &&
+        (uploads[provider]?.isNotEmpty ?? false)),
     if (uploads[_needsProvider]?.isNotEmpty == true) _needsProvider,
   ];
+
+  // Only screenshots uploaded through the general upload action need
+  // provider detection. An image already in a named dashboard is assigned,
+  // whether it was placed there manually or by a previous detection run.
+  bool get _hasUnassignedScreenshots =>
+      uploads[_needsProvider]?.isNotEmpty == true;
+
+  bool get _hasAssignedDashboardUploads => uploads.entries.any(
+    (entry) => entry.key != _needsProvider && entry.value.isNotEmpty,
+  );
 
   String? _providerForDetection(dynamic detected) {
     final value = (detected?.toString() ?? '').toLowerCase().replaceAll(
@@ -715,10 +878,16 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
   @override
   void initState() {
     super.initState();
+    _editingSubmissionId = int.tryParse((widget.business['editSubmissionId'] ??
+        widget.business['reviseSubmissionId'])?.toString() ?? '');
     final reports = widget.business['existingReports'];
-    if (reports is List) _historyReports = List<dynamic>.from(reports);
+    if (reports is List && widget.business['startFreshReport'] != true) {
+      _historyReports = List<dynamic>.from(reports);
+    }
+    if (widget.business['startFreshReport'] == true) _continueFromHistory = true;
     _activeTemplateFuture = reportService.activeReportTemplate();
     unawaited(_loadTemplateFields());
+    _approvalTimer = Timer.periodic(const Duration(seconds: 15), (_) => unawaited(_checkApproval()));
   }
 
   Future<void> _refreshHistory() async {
@@ -743,6 +912,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
       _detectionHints.remove(removed);
       if (items.isEmpty) uploads.remove(provider);
       _providersDetected = false;
+      _uploadsRead = false;
     });
   }
 
@@ -813,6 +983,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
       items[index] = file;
       if (wasManuallyAssigned) manuallyAssignedImages.add(file);
       _providersDetected = false;
+      _uploadsRead = false;
     });
   }
 
@@ -835,10 +1006,11 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
       );
       if (manual) {
         manuallyAssignedImages.add(image);
-        _providersDetected = false;
+        _providersDetected = uploads[_needsProvider]?.isNotEmpty != true;
       } else {
         manuallyAssignedImages.remove(image);
       }
+      _uploadsRead = false;
     });
   }
 
@@ -967,11 +1139,17 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
             ifAbsent: () => accepted,
           );
           _providersDetected = false;
+          _uploadsRead = false;
           for (final file in accepted) {
             _detectionHints.remove(file);
+            // An image added from a specific dashboard's "Add dashboard"
+            // button already has a provider. OCR should read its metrics, not
+            // ask the employee to identify the provider again.
+            if (provider != _needsProvider) manuallyAssignedImages.add(file);
           }
         },
       );
+    if (accepted.isNotEmpty) unawaited(_savePowerPoint(notifyUser: false));
   }
 
   Future<void> addCreativeShowcaseImage(String slot) async {
@@ -1024,8 +1202,9 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
 
   Future<Map<String, dynamic>> _readDashboardImage(
     XFile file,
-    String provider,
-  ) async {
+    String provider, {
+    bool detectOnly = false,
+  }) async {
     final response = await http
         .post(
           Uri.parse('$apiBaseUrl/dashboard-ocr/read'),
@@ -1035,6 +1214,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
           },
           body: jsonEncode({
             'provider': provider,
+            'detectOnly': detectOnly,
             // Detect only against the dashboards active for this client. The
             // server examines the full screenshot (logo plus all readable
             // text), but cannot assign an unrelated platform.
@@ -1510,156 +1690,118 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
     );
   }
 
-  Future<void> extractAndPreview() async {
+  void _continueToReportPreview() {
+    setState(() => review = true);
+    _scheduleDraftSave();
+    _refreshTemplatePreview();
+  }
+
+  Future<void> detectScreenshotProviders() async {
+    final files = List<XFile>.from(uploads[_needsProvider] ?? const <XFile>[]);
+    if (files.isEmpty) return;
+    setState(() {
+      extracting = true;
+      _uploadsRead = false;
+    });
+    final unresolved = <String>[];
+    for (final file in files) {
+      if (!mounted) return;
+      setState(() => extractingProvider = _needsProvider);
+      try {
+        final body = await _readDashboardImage(file, '', detectOnly: true);
+        final confidence = (body['provider_confidence'] as num?)?.toDouble() ?? 0;
+        final detectedProvider = confidence >= .9
+            ? _providerForDetection(body['detected_provider'])
+            : null;
+        final hint = body['detection_reason']?.toString().trim();
+        if (hint != null && hint.isNotEmpty) _detectionHints[file] = hint;
+        if (detectedProvider == null) {
+          unresolved.add(file.name);
+          continue;
+        }
+        if (!_canEditDashboard(detectedProvider)) {
+          unresolved.add(file.name);
+          _detectionHints[file] = 'Detected provider is managed by another handler.';
+          continue;
+        }
+        final index = uploads[_needsProvider]?.indexOf(file) ?? -1;
+        if (index >= 0) {
+          _moveDashboardImage(_needsProvider, detectedProvider, index, manual: false);
+        }
+      } catch (error) {
+        unresolved.add(file.name);
+        _detectionHints[file] = error.toString();
+      }
+    }
+    if (!mounted) return;
+    final allAssigned = uploads[_needsProvider]?.isNotEmpty != true;
+    setState(() {
+      extracting = false;
+      extractingProvider = null;
+      _providersDetected = allAssigned;
+    });
+    _scheduleDraftSave();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(allAssigned
+            ? 'Provider detection is complete. Continue to read the dashboard uploads.'
+            : 'Some providers were not recognized. Assign them manually, then continue to read the uploads.'),
+      ),
+    );
+  }
+
+  Future<void> readAllDashboardUploads() async {
+    if (_hasUnassignedScreenshots) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Assign a provider to every screenshot before reading dashboard values.')),
+      );
+      return;
+    }
     final active = uploads.entries
-        .where(
-          (item) => item.key != 'Creative Showcase' && item.value.isNotEmpty,
-        )
+        .where((entry) => _dashboardProviders.contains(entry.key) && entry.value.isNotEmpty)
         .toList();
+    if (active.isEmpty) return;
     setState(() => extracting = true);
     final failures = <String>[];
-    final failureReasons = <String, String>{};
     for (final entry in active) {
       for (final file in List<XFile>.from(entry.value)) {
-        if (mounted) setState(() => extractingProvider = entry.key);
+        if (!mounted) return;
+        setState(() => extractingProvider = entry.key);
         try {
-          var selectedProvider = entry.key;
-          // Single-upload flow: screenshots land in the "Needs provider" bucket
-          // and are read with no hint so Google Vision identifies the provider,
-          // then the image is moved into that provider's dashboard area.
-          var body = await _readDashboardImage(
-            file,
-            entry.key == _needsProvider ? '' : selectedProvider,
-          );
-          final providerConfidence =
-              (body['provider_confidence'] as num?)?.toDouble() ?? 0;
-          final detectedProvider = providerConfidence >= .9
-              ? _providerForDetection(body['detected_provider'])
-              : null;
-          final detectionHint = body['detection_reason']?.toString().trim();
-          if (detectionHint != null && detectionHint.isNotEmpty && mounted) {
-            setState(() => _detectionHints[file] = detectionHint);
-          }
-          if (detectedProvider != null && !_canEditDashboard(detectedProvider) &&
-              !manuallyAssignedImages.contains(file)) {
-            failures.add(file.name);
-            failureReasons[file.name] = 'This platform is managed by another handler.';
-            continue;
-          }
-          if (manuallyAssignedImages.contains(file)) {
-            selectedProvider = entry.key;
-          } else if (detectedProvider == null) {
-            final index = uploads[entry.key]?.indexOf(file) ?? -1;
-            if (index >= 0) {
-              _moveDashboardImage(
-                entry.key,
-                _needsProvider,
-                index,
-                manual: false,
-              );
-            }
-            failures.add(file.name);
-            failureReasons[file.name] =
-                'Provider not recognized. Choose its provider from the dropdown.';
-            continue;
-          } else {
-            selectedProvider = detectedProvider;
-          }
-
-          if (selectedProvider != entry.key) {
-            final index = uploads[entry.key]?.indexOf(file) ?? -1;
-            if (index >= 0) {
-              _moveDashboardImage(
-                entry.key,
-                selectedProvider,
-                index,
-                manual: false,
-              );
-            }
-            body = await _readDashboardImage(file, selectedProvider);
-          }
-
+          final body = await _readDashboardImage(file, entry.key);
           final raw = body['metrics'];
           final extracted = raw is Map
-              ? raw.map<String, String>(
-                  (key, value) => MapEntry(key.toString(), value.toString()),
-                )
+              ? raw.map<String, String>((key, value) => MapEntry(key.toString(), value.toString()))
               : <String, String>{};
-          metrics[selectedProvider] = {
-            ...?metrics[selectedProvider],
-            ...extracted,
-          };
-          ocrMetrics[selectedProvider] = {
-            ...?ocrMetrics[selectedProvider],
-            ...extracted,
-          };
+          metrics[entry.key] = {...?metrics[entry.key], ...extracted};
+          ocrMetrics[entry.key] = {...?ocrMetrics[entry.key], ...extracted};
           final rawText = body['raw_text']?.toString() ?? '';
           if (rawText.isNotEmpty) {
-            notes[selectedProvider] = [
-              if ((notes[selectedProvider] ?? '').isNotEmpty)
-                notes[selectedProvider],
+            notes[entry.key] = [
+              if ((notes[entry.key] ?? '').isNotEmpty) notes[entry.key],
               rawText,
             ].whereType<String>().join('\n');
           }
         } catch (error) {
-          failures.add(file.name);
-          failureReasons[file.name] = error.toString();
+          failures.add('${file.name}: $error');
         }
       }
     }
     if (!mounted) return;
-    if (uploads[_needsProvider]?.isNotEmpty == true) {
-      setState(() {
-        extracting = false;
-        extractingProvider = null;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Choose a provider for every unrecognized screenshot.'),
-        ),
-      );
-      return;
-    }
-    final canReview = failures.isEmpty;
     setState(() {
       extracting = false;
       extractingProvider = null;
-      _providersDetected = canReview;
-      // Successful detection deliberately stays on the dashboard page. The
-      // user uses the now-labelled "Continue to preview" action when ready.
-      review = false;
+      _uploadsRead = true;
     });
-    if (canReview) {
+    _scheduleDraftSave();
+    if (failures.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Providers detected. Verify the assignments, then continue to preview.'),
-        ),
+        const SnackBar(content: Text('Dashboard values were read. Continue to preview the report.')),
       );
-    }
-    if (failures.isNotEmpty && mounted) {
-      final continueToPreview = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Upload a clearer dashboard image'),
-          content: Text(
-            'We could not read ${failures.join(', ')}. ${failureReasons.values.isEmpty ? '' : failureReasons.values.first}\n\nUpload a clearer dashboard image, or continue to Preview/Edit and complete the report values there.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Upload new image'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Continue to preview'),
-            ),
-          ],
-        ),
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Some uploads could not be read: ${failures.first}. Continue to Preview/Edit to enter those values manually.')),
       );
-      if (continueToPreview == true && mounted) {
-        setState(() => review = true);
-        _refreshTemplatePreview();
-      }
     }
   }
 
@@ -2007,6 +2149,8 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
       'businessId': businessId.toString(),
       if (clientId != null && clientId > 0) 'clientId': clientId,
       'templateId': templateId,
+      if (_reportDraftId != null) 'draftId': _reportDraftId,
+      if (_editingSubmissionId != null) 'submissionId': _editingSubmissionId,
       'clientName': widget.business['name']?.toString() ?? 'Client',
       if ((coverEdits['FILE NAME'] ?? '').trim().isNotEmpty)
         'fileName': coverEdits['FILE NAME']!.trim(),
@@ -2014,14 +2158,41 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
           '$reportYear-${reportMonth.toString().padLeft(2, '0')}',
       'filePeriod':
           '$reportYear-${reportMonth.toString().padLeft(2, '0')}',
-      'dateRange': 'Overall',
+      'dateRange': (coverEdits['DATE RANGE'] ?? '').trim().isNotEmpty
+          ? coverEdits['DATE RANGE']!.trim()
+          : 'Overall',
       'reportMonth': reportMonth,
       'reportYear': reportYear,
       'reportTemplate': 'EMPLOYEE_ADMIN',
       // Keep the user's platform selection even when every metric field is
       // blank, so the summary and next-month-plan tables still show its row.
       'selectedProviders': includedProviders.toList(),
+      'workflowState': <String, String>{
+        'stage': review ? 'report' : 'dashboard_uploads',
+        'view': _templateView ? 'powerpoint' : 'form',
+        'providersDetected': _providersDetected.toString(),
+        'uploadsRead': _uploadsRead.toString(),
+      },
+      'providerProgress': <Map<String, String>>[
+        for (final provider in _dashboardProviders)
+          (() {
+            final providerMetrics = metrics[provider] ?? const <String, String>{};
+            final hasValues = providerMetrics.values.any((value) => value.trim().isNotEmpty);
+            final hasScreenshots = uploads[provider]?.isNotEmpty ?? false;
+            return <String, String>{
+              'provider': _reportProviderKey(provider),
+              'status': hasValues
+                  ? 'values entered'
+                  : hasScreenshots
+                      ? 'uploaded'
+                      : 'not started',
+            };
+          })(),
+      ],
       'powerPointEdits': Map<String, String>.from(_powerPointEdits),
+      'manualFields': <String, List<String>>{
+        for (final entry in manualFields.entries) entry.key: entry.value.toList(),
+      },
       'powerPointEditTemplateId': templateId,
       if (chosenProviders != null) 'powerPointProviderSelection': chosenProviders.toList(),
       // A provider can be reviewed on screen without being exported. Only
@@ -2075,7 +2246,43 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
     if (payload == null) {
       throw StateError('Unable to prepare the report template preview.');
     }
-    return reportService.previewReportSlides(payload);
+    final slides = await reportService.previewReportSlides(payload);
+    if (mounted) {
+      _templatePreviewSlides = slides;
+      _applySavedPowerPointEditsToFields(slides);
+    }
+    return slides;
+  }
+
+  void _applySavedPowerPointEditsToFields(
+    List<Map<String, dynamic>> slides,
+  ) {
+    for (final slide in slides) {
+      for (final rawElement in (slide['elements'] as List? ?? const [])) {
+        if (rawElement is! Map) continue;
+        final key = rawElement['key']?.toString();
+        final binding = rawElement['binding'];
+        final editedValue = key == null ? null : _powerPointEdits[key];
+        if (editedValue == null || binding is! Map) continue;
+        final mappedBinding = Map<String, dynamic>.from(binding);
+        var value = editedValue;
+        if (mappedBinding['type']?.toString() == 'cover') {
+          final field = mappedBinding['field']?.toString().toUpperCase();
+          const labels = <String>[
+            'CLIENT / BRAND',
+            'REPORT MONTH',
+            'DATE RANGE',
+            'PREPARED BY',
+          ];
+          if (labels.contains(field)) {
+            value = value
+                .replaceFirst(RegExp('^\\s*${field!}\\s*', caseSensitive: false), '')
+                .trim();
+          }
+        }
+        _applyPowerPointBinding(mappedBinding, value);
+      }
+    }
   }
 
   void _refreshTemplatePreview() {
@@ -2083,7 +2290,181 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
     setState(() => _templatePreviewFuture = _loadTemplatePreview());
   }
 
+  Future<void> _generateNextMonthPlan() async {
+    if (_generatingNextMonthPlan) return;
+    if (!_uploadsRead && _hasAssignedDashboardUploads) {
+      await readAllDashboardUploads();
+      if (!mounted || !_uploadsRead) return;
+    }
+    final snapshots = <Map<String, dynamic>>[
+      for (final entry in metrics.entries)
+        if (_dashboardProviders.contains(entry.key) &&
+            (uploads[entry.key]?.isNotEmpty ?? false) &&
+            (entry.value.values.any((value) => value.trim().isNotEmpty) ||
+                (notes[entry.key] ?? '').trim().isNotEmpty))
+          <String, dynamic>{
+            'provider': entry.key,
+            'metrics': Map<String, String>.from(entry.value),
+            if ((notes[entry.key] ?? '').trim().isNotEmpty)
+              'dashboard_text': notes[entry.key],
+          },
+    ];
+    if (snapshots.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Read at least one uploaded dashboard before generating suggestions.')),
+      );
+      return;
+    }
+    setState(() => _generatingNextMonthPlan = true);
+    try {
+      final plan = await reportService.generateNextMonthPlan(
+        businessId: (widget.business['id'] ?? widget.business['businessId'] ?? '').toString(),
+        snapshots: snapshots,
+      );
+      if (!mounted) return;
+      final nextMonthPlan = metrics.putIfAbsent('Next Month Plan', () => <String, String>{});
+      for (final entry in plan.entries) {
+        final key = entry.key.toString();
+        final value = entry.value?.toString().trim() ?? '';
+        if (value.isEmpty) continue;
+        // Suggestions fill empty action fields. Existing employee edits remain
+        // intact, and the generated values still use the normal report save path.
+        if (key.endsWith('_action') && (nextMonthPlan[key] ?? '').trim().isNotEmpty) continue;
+        nextMonthPlan[key] = value;
+      }
+      _scheduleDraftSave();
+      _refreshTemplatePreview();
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Suggestions were added to Next Month Plan.')),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not generate suggestions: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _generatingNextMonthPlan = false);
+    }
+  }
+
+  void _scheduleDraftSave() {
+    if (_loadingReport || _reportLocked) return;
+    _draftSaveTimer?.cancel();
+    _draftSaveTimer = Timer(
+      const Duration(milliseconds: 600),
+      () => unawaited(_savePowerPoint(notifyUser: false)),
+    );
+  }
+
+  void _updateReportFormValue(
+    Map<String, String> sectionValues,
+    String field,
+    String value,
+  ) {
+    void applyValue() {
+      sectionValues[field] = value;
+      // Keep the PowerPoint overlay bound to the same value as the form.
+      for (final slide in _templatePreviewSlides) {
+        for (final rawElement in (slide['elements'] as List? ?? const [])) {
+          if (rawElement is! Map) continue;
+          final binding = rawElement['binding'];
+          if (binding is! Map) continue;
+          if (binding['field']?.toString() != field) continue;
+          final type = binding['type']?.toString();
+          var applies = (type == 'cover' && identical(sectionValues, coverEdits)) ||
+              (type == 'summary' && identical(sectionValues, metrics['Channel Summary'])) ||
+              (type == 'template' && identical(sectionValues, _templateFieldValues));
+          if (type == 'metric') {
+            final page = _bindingProviderPage(binding['provider']?.toString() ?? '');
+            applies = page != null && identical(sectionValues, metrics[page]);
+          }
+          if (!applies) continue;
+          final key = rawElement['key']?.toString();
+          if (key == null) continue;
+          var displayValue = value;
+          if (type == 'cover') {
+            final label = binding['field']?.toString().toUpperCase() ?? '';
+            final original = rawElement['value']?.toString() ?? '';
+            if (original.toUpperCase().startsWith('$label ')) {
+              displayValue = '$label $value';
+            }
+          }
+          _powerPointEdits[key] = displayValue;
+        }
+      }
+    }
+    if (mounted) {
+      setState(applyValue);
+    } else {
+      applyValue();
+    }
+    _scheduleDraftSave();
+  }
+
+  String? _bindingProviderPage(String provider) {
+    if (provider == 'CREATIVES_PUBLISHED') return 'Creatives Published';
+    if (provider == 'CREATIVES') return 'Creatives Published';
+    if (provider == 'LOCAL_SEO') return 'Google Business Profile Ranking by GMB Dashboard';
+    if (provider == 'NEXT_MONTH_PLAN') return 'Next Month Plan';
+    final detected = _providerForDetection(provider);
+    if (detected != null) return detected;
+    const pages = <String, String>{
+      'GOOGLE_BUSINESS_PROFILE': 'Google Business Profile Dashboard',
+      'GOOGLE_ADS': 'Google Ads Dashboard',
+      'META_ADS': 'Meta Ads Dashboard',
+      'LINKEDIN_ADS': 'LinkedIn Ads Dashboard',
+      'INSTAGRAM': 'Instagram Dashboard',
+      'FACEBOOK': 'Facebook Dashboard',
+      'YOUTUBE': 'YouTube Dashboard',
+      'LINKEDIN': 'LinkedIn Dashboard',
+      'TWITTER_X': 'Twitter Dashboard',
+    };
+    return pages[provider.toUpperCase()];
+  }
+
+  void _applyPowerPointBinding(Map<String, dynamic> binding, String value) {
+    final type = binding['type']?.toString();
+    final field = binding['field']?.toString();
+    if (field == null || field.isEmpty) return;
+    if (type == 'cover') {
+      coverEdits[field] = value;
+    } else if (type == 'template') {
+      _templateFieldValues[field] = value;
+    } else if (type == 'summary') {
+      metrics.putIfAbsent('Channel Summary', () => <String, String>{})[field] = value;
+      manualFields.putIfAbsent('Channel Summary', () => <String>{}).add(field);
+    } else if (type == 'metric') {
+      final page = _bindingProviderPage(binding['provider']?.toString() ?? '');
+      if (page != null) {
+        metrics.putIfAbsent(page, () => <String, String>{})[field] = value;
+        final section = _formSectionForPage(page);
+        if (section != null) {
+          manualFields.putIfAbsent(section, () => <String>{}).add(field);
+          hiddenFields[section]?.remove(field);
+        }
+      }
+    }
+  }
+
+  String? _formSectionForPage(String page) {
+    if (page == 'Creatives Published') return 'Creatives Published';
+    if (page == 'Next Month Plan') return page;
+    if (page == 'Google Business Profile Ranking by GMB Dashboard') return page;
+    if (page == 'Google Business Profile Dashboard') return 'Google Business Profile';
+    if (page.endsWith(' Dashboard')) return page.substring(0, page.length - 10);
+    return null;
+  }
+
   Future<void> _saveTemplateFieldValues(Map<String, String> values) async {
+    if (_reportLocked || _loadingReport) return;
+    if (_editingSubmissionId != null) {
+      setState(() => _templateFieldValues.addAll(values));
+      await _savePowerPoint();
+      if (mounted && !_reportLocked) _refreshTemplatePreview();
+      return;
+    }
     final draftId = _reportDraftId;
     if (draftId == null) {
       final message = _templateFieldsError ??
@@ -2256,9 +2637,12 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
   void previewReport() {
     setState(() => _templateView = true);
     _refreshTemplatePreview();
+    _scheduleDraftSave();
   }
 
   Future<void> downloadReport(String format, {bool keepReview = false}) async {
+    _draftSaveTimer?.cancel();
+    await _savePowerPoint(notifyUser: false);
     final payload = await _assembleReportPayload();
     if (payload == null || !mounted) return;
     try {
@@ -2289,36 +2673,46 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
   /// Submits the report for admin approval. The employee cannot download until
   /// an admin approves it.
   Future<void> passReport() async {
-    final payload = await _assembleReportPayload();
-    if (payload == null || !mounted) return;
+    if (_passingReport || _loadingReport || _reportLocked) return;
+    _draftSaveTimer?.cancel();
+    if (_savingPowerPoint) await _savePowerPointDone?.future;
+    if (!mounted) return;
+    setState(() => _passingReport = true);
     try {
-      final draftId = _reportDraftId;
-      if (draftId != null) {
-        await reportService.saveReportDraftData(draftId: draftId, reportData: payload);
-      }
-      await reportService.submitForApproval(payload);
+      final payload = await _assembleReportPayload();
+      if (payload == null || !mounted) return;
+      // Submission stores this complete current payload and marks the draft
+      // submitted, so the same image data does not need a second save first.
+      final submissionId = await reportService.submitForApproval(payload);
+      _editingSubmissionId = submissionId;
       if (mounted) {
         showDialog<void>(
           context: context,
           builder: (ctx) => AlertDialog(
             title: const Text('Sent for approval'),
-            content: const Text(
-              'The report has been passed to an admin for approval. You will be able to download it once it is approved.',
+            content: Text(
+              'The report is now Pending in the admin approval queue and Draft Reports. You can edit it until approved. Downloads unlock after approval; the approved report is read-only.',
             ),
             actions: [
               FilledButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('OK'),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  Navigator.of(context).pop(true);
+                },
+                child: const Text('Back to reports'),
               ),
             ],
           ),
         );
       }
     } catch (error) {
+      _checkApprovalError(error);
       if (mounted)
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(error.toString())));
+    } finally {
+      if (mounted) setState(() => _passingReport = false);
     }
   }
 
@@ -2884,6 +3278,29 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
         const SizedBox(width: 12),
       ],
     );
+    if (_reportLocked) {
+      return Scaffold(
+        appBar: appBar,
+        body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.lock_outline, size: 42),
+          const SizedBox(height: 12),
+          const Text('This report is approved and can no longer be edited.'),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Back to reports to preview or download')),
+        ])),
+      );
+    }
+    if (_loadingReport || (_templateFieldsError != null && _editingSubmissionId != null)) {
+      return Scaffold(
+        appBar: appBar,
+        body: Center(
+          child: _templateFieldsError == null
+              ? const CircularProgressIndicator()
+              : Text(_templateFieldsError!),
+        ),
+      );
+    }
     if (!_continueFromHistory && _historyReports.isNotEmpty)
       return Scaffold(
         appBar: appBar,
@@ -2943,7 +3360,13 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
     )) {
       if (!previewPages.contains(page)) previewPages.add(page);
     }
-    return Scaffold(
+    return WillPopScope(
+      onWillPop: () async {
+        _draftSaveTimer?.cancel();
+        await _savePowerPoint(notifyUser: false);
+        return true;
+      },
+      child: Scaffold(
       appBar: appBar,
       backgroundColor: ReportBrand.bg,
       body: Padding(
@@ -2970,10 +3393,9 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                       if (!wideLayout) ...[
                         _uploadBanner(),
                         const SizedBox(height: 18),
-                        const SectionTitle(
+                        SectionTitle(
                           title: 'Dashboard uploads',
-                          subtitle:
-                              'Add screenshots, then continue to review the report.',
+                          subtitle: _uploadStepSubtitle,
                           icon: Icons.dashboard_customize_rounded,
                         ),
                         const SizedBox(height: 12),
@@ -3189,15 +3611,17 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                       }),
                     ],
                   );
+                  final hasUnassignedScreenshots = _hasUnassignedScreenshots;
+                  final hasDashboardUploads = _hasAssignedDashboardUploads;
+                  final needsDashboardRead = hasDashboardUploads && !_uploadsRead;
                   final continueButton = FilledButton.icon(
                     onPressed: extracting
                         ? null
-                        : _providersDetected
-                        ? () {
-                            setState(() => review = true);
-                            _refreshTemplatePreview();
-                          }
-                        : extractAndPreview,
+                        : hasUnassignedScreenshots
+                        ? detectScreenshotProviders
+                        : needsDashboardRead
+                        ? readAllDashboardUploads
+                        : _continueToReportPreview,
                     style: FilledButton.styleFrom(
                       backgroundColor: ReportBrand.blue,
                       foregroundColor: Colors.white,
@@ -3228,9 +3652,11 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                           ? extractingProvider == _needsProvider
                               ? 'Detecting provider...'
                               : 'Reading ${extractingProvider ?? 'dashboard'}...'
-                          : _providersDetected
-                          ? 'Continue to preview'
-                          : 'Detect providers',
+                          : hasUnassignedScreenshots
+                          ? 'Detect providers'
+                          : needsDashboardRead
+                          ? 'Continue to read uploads'
+                          : 'Continue to preview',
                     ),
                   );
 
@@ -3242,10 +3668,9 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const SectionTitle(
+                              SectionTitle(
                                 title: 'Dashboard uploads',
-                                subtitle:
-                                    'Add screenshots, then continue to review the report.',
+                                subtitle: _uploadStepSubtitle,
                                 icon: Icons.dashboard_customize_rounded,
                               ),
                               const SizedBox(height: 14),
@@ -3279,6 +3704,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                   );
                 },
               ),
+      ),
       ),
     );
   }
@@ -3391,35 +3817,59 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
           chip('PowerPoint view', Icons.dashboard_customize_rounded, _templateView,
               () {
             setState(() => _templateView = true);
-            _refreshTemplatePreview();
+            _scheduleDraftSave();
+            if (_templatePreviewSlides.isEmpty) _refreshTemplatePreview();
           }),
           chip('Form view', Icons.list_alt_rounded, !_templateView,
-              () => setState(() => _templateView = false)),
+              () {
+            setState(() => _templateView = false);
+            _scheduleDraftSave();
+          }),
         ]),
       ),
     );
   }
 
-  Future<void> _savePowerPoint() async {
+  Future<void> _savePowerPoint({bool notifyUser = true}) async {
+    if (_reportLocked || _loadingReport) return;
     final draftId = _reportDraftId;
-    if (draftId == null || _savingPowerPoint) return;
+    if (draftId == null && _editingSubmissionId == null) return;
+    if (_savingPowerPoint) {
+      _savePowerPointAgain = true;
+      await _savePowerPointDone?.future;
+      return;
+    }
+    _savePowerPointDone = Completer<void>();
     setState(() => _savingPowerPoint = true);
     try {
-      final data = await _assembleReportPayload(
-        confirmOcrChanges: false,
-        requireReportContent: false,
-      );
-      if (data == null) return;
-      await reportService.saveReportDraftData(draftId: draftId, reportData: data);
+      do {
+        _savePowerPointAgain = false;
+        final data = await _assembleReportPayload(
+          confirmOcrChanges: false,
+          requireReportContent: false,
+        );
+        if (data == null) return;
+        if (_editingSubmissionId != null) {
+          await reportService.updatePendingSubmission(_editingSubmissionId!, data);
+        } else {
+          await reportService.saveReportDraftData(draftId: draftId!, reportData: data);
+        }
+      } while (_savePowerPointAgain);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Report draft saved.')),
-      );
+      if (notifyUser) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Report draft saved.')),
+        );
+      }
     } catch (error) {
+      _checkApprovalError(error);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
     } finally {
       if (mounted) setState(() => _savingPowerPoint = false);
+      _savingPowerPoint = false;
+      _savePowerPointDone?.complete();
+      _savePowerPointDone = null;
     }
   }
 
@@ -3550,8 +4000,47 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
       ),
     );
     if (updated == null || updated == value || !mounted) return;
-    _powerPointEdits[key] = updated;
-    _refreshTemplatePreview();
+    // The cover cards are rendered from report fields (rather than their
+    // visible PowerPoint text alone). Keep those source fields in sync with a
+    // direct PowerPoint edit so the form and every export retain the value.
+    const coverLabels = <String, String>{
+      'DATE RANGE': 'DATE RANGE',
+      'PREPARED BY': 'PREPARED BY',
+      'REPORT MONTH': 'REPORT MONTH',
+      'CLIENT / BRAND': 'CLIENT / BRAND',
+    };
+    for (final entry in coverLabels.entries) {
+      if (!value.toUpperCase().contains(entry.key)) continue;
+      final withoutLabel = updated
+          .replaceFirst(RegExp(entry.key, caseSensitive: false), '')
+          .trim();
+      coverEdits[entry.value] = withoutLabel;
+      break;
+    }
+    // Keep the edit in the in-memory report immediately, then persist it to
+    // the draft as well. Refreshing the slide preview must never discard a
+    // value the employee has just entered.
+    final binding = element['binding'];
+    var boundValue = updated;
+    if (binding is Map && binding['type']?.toString() == 'cover') {
+      final boundField = binding['field']?.toString().toUpperCase();
+      for (final label in coverLabels.entries) {
+        if (label.value != boundField) continue;
+        boundValue = updated
+            .replaceFirst(RegExp('^\\s*${label.key}\\s*', caseSensitive: false), '')
+            .trim();
+        break;
+      }
+    }
+    setState(() {
+      _powerPointEdits[key] = updated;
+      if (binding is Map) {
+        _applyPowerPointBinding(Map<String, dynamic>.from(binding), boundValue);
+      }
+    });
+    // The slide's edited text is rendered locally as an overlay; converting
+    // the complete deck to slide images again would block the editor.
+    _scheduleDraftSave();
   }
 
   Widget _editablePowerPointSlide(Map<String, dynamic> slide) {
@@ -3582,6 +4071,64 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                           ? 'Replace report image'
                           : 'Edit ' + (element['value']?.toString().isNotEmpty == true
                               ? element['value'] as String : 'empty cell'),
+                      child: element['target'] == null &&
+                              _powerPointEdits[element['key']] != null &&
+                              _powerPointEdits[element['key']] != element['value']
+                          ? Builder(builder: (context) {
+                              final style = Map<String, dynamic>.from(
+                                (element['style'] as Map?) ?? const <String, dynamic>{},
+                              );
+                              final sourceHeight = (element['sourceHeight'] as num?)?.toDouble() ?? 0;
+                              final isTableCell =
+                                  (element['key']?.toString().split(':').length ?? 0) >= 4;
+                              final pptFontSize = (style['fontSize'] as num?)?.toDouble() ??
+                                  (isTableCell ? 1600 : 0);
+                              final boxHeight = (element['h'] as num).toDouble() * size.maxHeight;
+                              final fontSize = sourceHeight > 0 && pptFontSize > 0
+                                  ? (boxHeight * pptFontSize * 12700 / 100 / sourceHeight)
+                                      .clamp(8.0, 80.0).toDouble()
+                                  : 13.0;
+                              final colorValue = style['fontColor'] as String?;
+                              final backgroundValue = style['backgroundColor'] as String?;
+                              final textAlign = switch (style['textAlign']) {
+                                'ctr' => TextAlign.center,
+                                'r' => TextAlign.right,
+                                'just' => TextAlign.justify,
+                                _ => TextAlign.left,
+                              };
+                              final verticalAlign = switch (style['verticalAlign']) {
+                                'ctr' => Alignment.center,
+                                'b' => Alignment.bottomLeft,
+                                _ => Alignment.centerLeft,
+                              };
+                              Color? xmlColor(String? value) => value == null
+                                  ? null
+                                  : Color(int.parse('FF$value', radix: 16));
+                              return Container(
+                                color: xmlColor(backgroundValue) ?? Colors.transparent,
+                                alignment: verticalAlign,
+                                padding: const EdgeInsets.symmetric(horizontal: 3),
+                                child: Text(
+                                  _powerPointEdits[element['key']]!,
+                                  maxLines: 5,
+                                  softWrap: true,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: textAlign,
+                                  style: TextStyle(
+                                    color: xmlColor(colorValue) ?? const Color(0xFF142F61),
+                                    fontFamily: style['fontFamily'] as String?,
+                                    fontSize: fontSize,
+                                    fontWeight: style['bold'] == true
+                                        ? FontWeight.bold
+                                        : FontWeight.normal,
+                                    fontStyle: style['italic'] == true
+                                        ? FontStyle.italic
+                                        : FontStyle.normal,
+                                  ),
+                                ),
+                              );
+                            })
+                          : null,
                     ),
                   ),
                 ),
@@ -3591,6 +4138,46 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
       ),
     );
   }
+
+  Widget _powerPointWorkflowActions() => Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 10,
+        runSpacing: 8,
+        children: [
+          OutlinedButton(
+            onPressed: () {
+              setState(() => review = false);
+              _scheduleDraftSave();
+            },
+            child: const Text('Back to dashboards'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () {
+              setState(() => _templateView = false);
+              _scheduleDraftSave();
+            },
+            icon: const Icon(Icons.list_alt_rounded),
+            label: const Text('Form view'),
+          ),
+          FilledButton.icon(
+            onPressed: _passingReport ? null : passReport,
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xff16a34a)),
+            icon: _passingReport
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Icon(Icons.send_rounded),
+            label: Text(_passingReport ? 'Submitting…' : 'Pass report for approval'),
+          ),
+          OutlinedButton.icon(
+            onPressed: null,
+            icon: const Icon(Icons.download_outlined),
+            label: const Text('Download after approval'),
+          ),
+        ],
+      );
+
   Widget _templatePreview() => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3600,7 +4187,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
           ),
           const SizedBox(height: 6),
           const Text(
-            'Tap text or a table cell to edit it, or an uploaded image to replace it.',
+            'Tap text or a table cell to edit it. Applied values stay in the report when slides refresh; tap an uploaded image to replace it.',
             style: TextStyle(color: Color(0xff5c6f93)),
           ),
           const SizedBox(height: 16),
@@ -3611,7 +4198,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
               if (_templateFields.isNotEmpty)
                 TextButton(onPressed: _editTemplateFields, child: const Text('Template fields')),
               FilledButton.icon(
-                onPressed: _savingPowerPoint || _reportDraftId == null ? null : _savePowerPoint,
+                onPressed: _savingPowerPoint || (_reportDraftId == null && _editingSubmissionId == null) ? null : _savePowerPoint,
                 icon: const Icon(Icons.save_outlined),
                 label: Text(_savingPowerPoint ? 'Saving…' : 'Save report'),
               ),
@@ -3681,6 +4268,8 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
               },
             ),
           ),
+          const SizedBox(height: 12),
+          _powerPointWorkflowActions(),
         ],
       );
 
@@ -3734,7 +4323,9 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                     key: ValueKey('template_form_$key'),
                     initialValue: _templateFieldValues[key] ?? '',
                     maxLines: 2,
-                    onChanged: (value) => _templateFieldValues[key] = value,
+                    onChanged: (value) {
+                      _updateReportFormValue(_templateFieldValues, key, value);
+                    },
                     decoration: InputDecoration(
                       labelText: '${field['label'] ?? key}  ({{$key}})',
                       border: const OutlineInputBorder(),
@@ -3822,10 +4413,12 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                   SizedBox(
                     width: 190,
                     child: TextFormField(
-                      initialValue:
+                      key: const ValueKey('cover_brand'),
+                      initialValue: coverEdits['CLIENT / BRAND'] ??
                           widget.business['name']?.toString() ?? 'Client',
-                      onChanged: (value) =>
-                          coverEdits['CLIENT / BRAND'] = value,
+                      onChanged: (value) {
+                        _updateReportFormValue(coverEdits, 'CLIENT / BRAND', value);
+                      },
                       decoration: const InputDecoration(
                         labelText: 'CLIENT / BRAND',
                         border: OutlineInputBorder(),
@@ -3834,8 +4427,12 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                   ),
                   SizedBox(
                     width: 170,
-                    child: TextField(
-                      onChanged: (value) => coverEdits['REPORT MONTH'] = value,
+                    child: TextFormField(
+                      key: const ValueKey('cover_month'),
+                      initialValue: coverEdits['REPORT MONTH'] ?? _defaultReportMonthLabel,
+                      onChanged: (value) {
+                        _updateReportFormValue(coverEdits, 'REPORT MONTH', value);
+                      },
                       decoration: const InputDecoration(
                         labelText: 'REPORT MONTH',
                         hintText: 'Enter month',
@@ -3845,8 +4442,12 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                   ),
                   SizedBox(
                     width: 210,
-                    child: TextField(
-                      onChanged: (value) => coverEdits['DATE RANGE'] = value,
+                    child: TextFormField(
+                      key: const ValueKey('cover_date_range'),
+                      initialValue: coverEdits['DATE RANGE'] ?? 'Overall',
+                      onChanged: (value) {
+                        _updateReportFormValue(coverEdits, 'DATE RANGE', value);
+                      },
                       decoration: const InputDecoration(
                         labelText: 'DATE RANGE',
                         hintText: 'Enter date range',
@@ -3856,8 +4457,12 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                   ),
                   SizedBox(
                     width: 190,
-                    child: TextField(
-                      onChanged: (value) => coverEdits['PREPARED BY'] = value,
+                    child: TextFormField(
+                      key: const ValueKey('cover_prepared_by'),
+                      initialValue: coverEdits['PREPARED BY'] ?? '',
+                      onChanged: (value) {
+                        _updateReportFormValue(coverEdits, 'PREPARED BY', value);
+                      },
                       decoration: const InputDecoration(
                         labelText: 'PREPARED BY',
                         hintText: 'Employee name',
@@ -3867,8 +4472,12 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                   ),
                   SizedBox(
                     width: 230,
-                    child: TextField(
-                      onChanged: (value) => coverEdits['FILE NAME'] = value,
+                    child: TextFormField(
+                      key: const ValueKey('cover_file_name'),
+                      initialValue: coverEdits['FILE NAME'] ?? '',
+                      onChanged: (value) {
+                        _updateReportFormValue(coverEdits, 'FILE NAME', value);
+                      },
                       decoration: const InputDecoration(
                         labelText: 'DOWNLOAD FILE NAME',
                         hintText: 'Optional custom name',
@@ -3903,9 +4512,13 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
             ? _channelSummaryValues()
             : (metrics[dashboardSource] ?? <String, String>{});
         final templateFields = _fieldsForPage(provider);
+        final manualFieldsSection =
+            _formSectionForPage(dashboardSource) ?? dashboardSource;
         final fieldNames = <String>{
           ...templateFields,
           ...?manualFields[provider],
+          ...?manualFields[dashboardSource],
+          ...?manualFields[manualFieldsSection],
         };
         if (provider == 'Next Month Plan') {
           const planProviderPrefixes = <String, String>{
@@ -3988,11 +4601,15 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                   .toList()
             : const <String>[];
         fieldNames.addAll(comparisonFields);
+        final formValuesSection = provider == 'Channel Summary'
+            ? 'Channel Summary'
+            : dashboardSource;
+        final formValues = metrics[formValuesSection] ?? const <String, String>{};
         final fields = <String, String>{
           for (final key in fieldNames.where(
             (key) => !(hiddenFields[provider]?.contains(key) ?? false),
           ))
-            key: extracted[key] ?? '',
+            key: formValues[key] ?? extracted[key] ?? '',
         };
         return Card(
           child: Padding(
@@ -4021,6 +4638,22 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                   alignment: Alignment.centerRight,
                   child: Wrap(
                     children: [
+                      if (provider == 'Next Month Plan')
+                        TextButton.icon(
+                          onPressed: _generatingNextMonthPlan
+                              ? null
+                              : _generateNextMonthPlan,
+                          icon: _generatingNextMonthPlan
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.auto_awesome_outlined),
+                          label: Text(_generatingNextMonthPlan
+                              ? 'Generating…'
+                              : 'Generate suggestions'),
+                        ),
                       TextButton.icon(
                         onPressed: () =>
                             _addManualField(provider, dashboardSource),
@@ -4124,6 +4757,9 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                                 padding: const EdgeInsets.only(bottom: 10),
                                 child: item.key.startsWith('optimization_done_')
                                     ? DropdownButtonFormField<String>(
+                                        key: ValueKey(
+                                          'metric_form_${provider}_${item.key}',
+                                        ),
                                         initialValue: item.value.isEmpty
                                             ? null
                                             : item.value,
@@ -4145,13 +4781,22 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                                                   ),
                                                 )
                                                 .toList(),
-                                        onChanged: (value) =>
-                                            metrics.putIfAbsent(
-                                              dashboardSource,
-                                              () => <String, String>{},
-                                            )[item.key] = value ?? '',
+                                        onChanged: (value) {
+                                          final values = metrics.putIfAbsent(
+                                            formValuesSection,
+                                            () => <String, String>{},
+                                          );
+                                          _updateReportFormValue(
+                                            values,
+                                            item.key,
+                                            value ?? '',
+                                          );
+                                        },
                                       )
                                     : TextFormField(
+                                        key: ValueKey(
+                                          'metric_form_${provider}_${item.key}',
+                                        ),
                                         initialValue: item.value,
                                         minLines:
                                             item.key == 'insights_next_actions'
@@ -4161,11 +4806,17 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                                             item.key == 'insights_next_actions'
                                             ? 8
                                             : 1,
-                                        onChanged: (value) =>
-                                            metrics.putIfAbsent(
-                                              dashboardSource,
-                                              () => <String, String>{},
-                                            )[item.key] = value,
+                                        onChanged: (value) {
+                                          final values = metrics.putIfAbsent(
+                                            formValuesSection,
+                                            () => <String, String>{},
+                                          );
+                                          _updateReportFormValue(
+                                            values,
+                                            item.key,
+                                            value,
+                                          );
+                                        },
                                         decoration: InputDecoration(
                                           labelText:
                                               item.key ==
@@ -4224,7 +4875,7 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
                                           )
                                           .add(item.key);
                                       metrics.putIfAbsent(
-                                        dashboardSource,
+                                        formValuesSection,
                                         () => <String, String>{},
                                       )[item.key] = '';
                                     });
@@ -4249,7 +4900,10 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           OutlinedButton(
-            onPressed: () => setState(() => review = false),
+          onPressed: () {
+            setState(() => review = false);
+            _scheduleDraftSave();
+          },
             child: const Text('Back to dashboards'),
           ),
           OutlinedButton.icon(
@@ -4262,54 +4916,21 @@ class _ClientsFullReportScreenState extends State<ClientsFullReportScreen> {
             label: const Text('Preview'),
           ),
           FilledButton.icon(
-            onPressed: passReport,
+            onPressed: _passingReport ? null : passReport,
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFF16A34A),
             ),
-            icon: const Icon(Icons.send_rounded, size: 18),
-            label: const Text('Pass report'),
+            icon: _passingReport
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Icon(Icons.send_rounded, size: 18),
+            label: Text(_passingReport ? 'Submitting…' : 'Pass report'),
           ),
           FilledButton(
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (dialogContext) => AlertDialog(
-                title: const Text('Download report'),
-                content: const Text(
-                  'Choose the file format. The download includes only the report values and screenshots you added for this month.',
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: const Text('Cancel'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.of(dialogContext).pop();
-                      downloadReport('docx');
-                    },
-                    icon: const Icon(Icons.description_outlined),
-                    label: const Text('Word'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.of(dialogContext).pop();
-                      downloadReport('pptx');
-                    },
-                    icon: const Icon(Icons.slideshow_outlined),
-                    label: const Text('PowerPoint'),
-                  ),
-                  FilledButton.icon(
-                    onPressed: () {
-                      Navigator.of(dialogContext).pop();
-                      downloadReport('pdf');
-                    },
-                    icon: const Icon(Icons.picture_as_pdf_outlined),
-                    label: const Text('PDF'),
-                  ),
-                ],
-              ),
-            ),
-            child: const Text('Download report'),
+            onPressed: null,
+            child: const Text('Download after approval'),
           ),
         ],
       ),

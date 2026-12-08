@@ -206,6 +206,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         builder: (_) => ClientsFullReportScreen(
           business: <String, dynamic>{
             ...business,
+            'startFreshReport': true,
             'canManageReports': widget.canReview,
           },
         ),

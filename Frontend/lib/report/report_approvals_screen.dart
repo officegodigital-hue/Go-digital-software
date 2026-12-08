@@ -3,6 +3,8 @@
 // Admin screen: review reports employees have "passed" for approval. Admins can
 // preview the rendered PDF and approve or reject (with a note). Approval unlocks
 // download for the employee.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'data/full_report_service.dart';
@@ -56,11 +58,24 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
   final _service = const FullReportService();
   late String _filter = widget.initialFilter;
   late Future<List<Map<String, dynamic>>> _future;
+  Timer? _refreshTimer;
+  final Set<int> _reviewingIds = <int>{};
 
   @override
   void initState() {
     super.initState();
     _reload();
+    // Keep the approval queue current when it stays open while employees submit
+    // reports from another session.
+    _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted) setState(_reload);
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
   }
 
   void _reload() {
@@ -104,6 +119,7 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
 
   Future<void> _decide(Map<String, dynamic> s, bool approve) async {
     final id = (s['id'] as num?)?.toInt() ?? 0;
+    if (_reviewingIds.contains(id)) return;
     var note = '';
     final confirmed = await showDialog<bool>(
       context: context,
@@ -143,12 +159,14 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted || _reviewingIds.contains(id)) return;
+    setState(() => _reviewingIds.add(id));
     try {
       await _service.reviewSubmission(
         id,
         approve: approve,
         note: note,
+        expectedVersion: (s['content_version'] as num?)?.toInt(),
       );
       if (mounted) {
         final company = s['company_name']?.toString() ?? 'the client';
@@ -160,7 +178,27 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
         );
       }
       _toast(approve ? 'Report approved.' : 'Report rejected.');
-      _refresh();
+      if (mounted) await _refresh();
+    } catch (error) {
+      _toast(error.toString());
+      if (mounted) await _refresh();
+    } finally {
+      if (mounted) setState(() => _reviewingIds.remove(id));
+    }
+  }
+
+  Future<void> _download(Map<String, dynamic> s) async {
+    final id = (s['id'] as num?)?.toInt() ?? 0;
+    final company = (s['company_name']?.toString() ?? 'Client')
+        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+    final period = _period(s['report_month'], s['report_year'])
+        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+    try {
+      await _service.downloadSubmissionPdf(
+        id: id,
+        fileName: '${company}_Full_Report_$period.pdf',
+      );
+      _toast('Approved report downloaded.');
     } catch (error) {
       _toast(error.toString());
     }
@@ -175,10 +213,22 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 22, 24, 4),
-              child: const ReportHeroHeader(
-                title: 'Report Approvals',
-                subtitle: 'Review and approve reports submitted by your team.',
-                icon: Icons.fact_check_rounded,
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: ReportHeroHeader(
+                      title: 'Report Approvals',
+                      subtitle: 'Review and approve reports submitted by your team.',
+                      icon: Icons.fact_check_rounded,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  IconButton.filledTonal(
+                    tooltip: 'Refresh submissions',
+                    onPressed: _refresh,
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
+                ],
               ),
             ),
             Padding(
@@ -262,8 +312,10 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
                         child: _SubmissionCard(
                           submission: items[i],
                           onPreview: () => _preview(items[i]),
+                          onDownload: () => _download(items[i]),
                           onApprove: () => _decide(items[i], true),
                           onReject: () => _decide(items[i], false),
+                          reviewing: _reviewingIds.contains((items[i]['id'] as num?)?.toInt()),
                         ),
                       ),
                     );
@@ -286,13 +338,17 @@ class _SubmissionCard extends StatelessWidget {
   const _SubmissionCard({
     required this.submission,
     required this.onPreview,
+    required this.onDownload,
     required this.onApprove,
     required this.onReject,
+    this.reviewing = false,
   });
   final Map<String, dynamic> submission;
   final VoidCallback onPreview;
+  final VoidCallback onDownload;
   final VoidCallback onApprove;
   final VoidCallback onReject;
+  final bool reviewing;
 
   @override
   Widget build(BuildContext context) {
@@ -375,16 +431,29 @@ class _SubmissionCard extends StatelessWidget {
                 ),
               ),
             ),
+            if (status == 'approved')
+              OutlinedButton.icon(
+                onPressed: onDownload,
+                icon: const Icon(Icons.download_rounded, size: 17),
+                label: const Text('Download'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xff109b65),
+                  side: const BorderSide(color: Color(0xffb8e5cd)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
             if (status == 'pending') ...[
               TextButton(
-                onPressed: onReject,
+                onPressed: reviewing ? null : onReject,
                 style: TextButton.styleFrom(
                   foregroundColor: const Color(0xffd9364f),
                 ),
                 child: const Text('Reject'),
               ),
               FilledButton.icon(
-                onPressed: onApprove,
+                onPressed: reviewing ? null : onApprove,
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xff109b65),
                   shape: RoundedRectangleBorder(
@@ -392,7 +461,7 @@ class _SubmissionCard extends StatelessWidget {
                   ),
                 ),
                 icon: const Icon(Icons.check_rounded, size: 17),
-                label: const Text('Approve'),
+                label: Text(reviewing ? 'Saving…' : 'Approve'),
               ),
             ],
           ],
