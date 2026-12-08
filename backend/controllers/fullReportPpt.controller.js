@@ -626,11 +626,6 @@ async function submitReportForApproval(req, res) {
     if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year)) {
       return res.status(422).json({ success: false, message: 'Choose a valid reporting month.' });
     }
-    if (!reportAdmin && isEmployee(req.user)) {
-      if (!(await canEditReportPlatforms(db, req.user, company, payloadPlatforms(body)))) {
-        return res.status(403).json({ success: false, message: 'You can submit reports only for platforms assigned to you.' });
-      }
-    }
     const submitterName = req.user?.fullName || (await userName(req.user?.id)) || 'Employee';
     const draftId = Number(body.draftId) || null;
     const requestedSubmissionId = Number(body.submissionId) || null;
@@ -646,7 +641,7 @@ async function submitReportForApproval(req, res) {
       if (draftId) {
         const [[draft]] = await connection.query(
           'SELECT id, employee_id, client_name, status, DATE_FORMAT(reporting_month, \'%Y-%m\') AS period FROM report_workflow_drafts WHERE id = ? FOR UPDATE', [draftId]);
-        if (!draft || (!reportAdmin && String(draft.employee_id) !== String(req.user?.id)) ||
+        if (!draft || (!reportAdmin && !await canAccessReportClient(db, req.user, draft.client_name)) ||
             draft.client_name !== company || draft.period !== `${year}-${String(month).padStart(2, '0')}`) {
           throw workflowError(403, 'This draft does not belong to this report.');
         }
@@ -660,7 +655,7 @@ async function submitReportForApproval(req, res) {
       const current = linked[0];
       if (requestedSubmissionId && !current) throw workflowError(404, 'Submission not found.');
       if (current) {
-        if ((!reportAdmin && String(current.submitted_by_user_id) !== String(req.user?.id)) ||
+        if ((!reportAdmin && !await canAccessReportClient(db, req.user, current.company_name)) ||
             current.company_name !== company || Number(current.report_month) !== month || Number(current.report_year) !== year ||
             (current.draft_id && Number(current.draft_id) !== draftId)) throw workflowError(403, 'This submission does not belong to this report.');
         if (linked.some((item) => item.status === 'approved')) throw workflowError(409, 'Approved reports are read-only.');
@@ -765,9 +760,8 @@ async function listSubmissions(req, res) {
     sql += ' ORDER BY created_at DESC, id DESC LIMIT 300';
     const [rows] = await db.query(sql, params);
     const visible = rows.map((row) => {
-      const { submitted_by_user_id: owner, ...submission } = row;
-      return { ...submission, can_edit: ['pending', 'rejected'].includes(row.status) &&
-        (reportAdmin || String(owner) === String(req.user?.id)),
+      const { submitted_by_user_id: _owner, ...submission } = row;
+      return { ...submission, can_edit: ['pending', 'rejected'].includes(row.status),
         report_name: row.company_name,
       };
     });
@@ -860,9 +854,8 @@ async function editRejectedSubmission(req, res) {
       [req.params.id],
     );
     if (!row) return res.status(404).json({ success: false, message: 'Submission not found.' });
-    const canEdit = await isReportAdmin(req.user) ||
-      (String(row.submitted_by_user_id) === String(req.user?.id)
-        && await canAccessReportClient(db, req.user, row.company_name));
+    const canEdit = await isReportAdmin(req.user)
+      || await canAccessReportClient(db, req.user, row.company_name);
     if (!canEdit || !['pending', 'rejected'].includes(row.status)) {
       return res.status(403).json({ success: false, message: 'Approved reports are read-only. Only the submitter or a report administrator can edit pending reports.' });
     }
@@ -892,8 +885,9 @@ async function updatePendingSubmission(req, res) {
     const [[row]] = await connection.query('SELECT * FROM report_submissions WHERE id = ? FOR UPDATE', [req.params.id]);
     if (!row) throw workflowError(404, 'Submission not found.');
     if (!['pending', 'rejected'].includes(row.status)) throw workflowError(409, 'Approved reports are read-only.');
-    if (!reportAdmin && (String(row.submitted_by_user_id) !== String(req.user?.id) ||
-        !await canAccessReportClient(db, req.user, row.company_name))) throw workflowError(403, 'You cannot edit this report.');
+    if (!reportAdmin && !await canAccessReportClient(db, req.user, row.company_name)) {
+      throw workflowError(403, 'You cannot edit this report.');
+    }
     const body = req.body?.reportData;
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw workflowError(400, 'Provide report data.');
     if (!reportAdmin && !await canEditReportPlatforms(db, req.user, row.company_name, payloadPlatforms(body))) {

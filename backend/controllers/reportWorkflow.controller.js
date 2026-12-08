@@ -108,9 +108,6 @@ async function requireDraft(req, draftId, { readOnly = false } = {}) {
   );
   const draft = rows[0];
   if (!draft) throw httpError(404, 'Report draft not found.');
-  if (!isAdmin(req.user) && String(draft.employee_id) !== String(req.user.id)) {
-    throw httpError(403, 'This report draft belongs to another employee.');
-  }
   if (!(await canAccessReportClient(db, req.user, draft.client_name))) {
     throw httpError(403, 'You no longer have a Task Manager assignment for this client.');
   }
@@ -291,13 +288,11 @@ async function getClientWorkspace(req, res) {
     submissionParams,
   );
 
-  const draftFilter = isAdmin(req.user) ? '' : ' AND employee_id = ?';
   const draftParams = [client.id, `${month[1]}-${month[2]}-01`];
-  if (!isAdmin(req.user)) draftParams.push(req.user.id);
   const [drafts] = await db.query(
     `SELECT id, report_name, status, created_at
      FROM report_workflow_drafts
-     WHERE client_id = ? AND reporting_month = ?${draftFilter}
+     WHERE client_id = ? AND reporting_month = ?
        AND status IN ('draft', 'pending', 'submitted')
        AND NOT EXISTS (SELECT 1 FROM report_submissions s
                        WHERE s.draft_id = report_workflow_drafts.id AND s.status = 'approved')
@@ -411,14 +406,17 @@ async function createDraft(req, res) {
 
   const monthDate = `${match[1]}-${match[2]}-01`;
   const name = String(req.body?.reportName || `${clientName} report`).trim().slice(0, 255);
-  const [existingDrafts] = req.body?.startFresh === true ? [[]] : await db.query(
+  // A client and reporting month have one shared workspace. Both the Page
+  // Handler and Ads Handler resume this draft instead of creating private
+  // copies that cannot see each other's work.
+  const [existingDrafts] = await db.query(
     `SELECT id FROM report_workflow_drafts
-     WHERE client_id = ? AND client_name = ? AND template_id = ? AND employee_id = ?
-       AND reporting_month = ? AND status = 'draft'
+     WHERE client_id = ? AND client_name = ? AND template_id = ?
+       AND reporting_month = ? AND status IN ('draft', 'pending', 'submitted')
        AND NOT EXISTS (SELECT 1 FROM report_submissions s
                        WHERE s.draft_id = report_workflow_drafts.id AND s.status = 'approved')
      ORDER BY updated_at DESC LIMIT 1`,
-    [resolvedClientId, clientName, templateId, req.user.id, monthDate],
+    [resolvedClientId, clientName, templateId, monthDate],
   );
   if (existingDrafts[0]) {
     return res.status(200).json({ success: true, id: Number(existingDrafts[0].id) });
@@ -426,11 +424,11 @@ async function createDraft(req, res) {
   const draftClientScope = resolvedClientId > 0 ? ' AND client_id = ?' : '';
   const [draftCountRows] = await db.query(
     `SELECT COUNT(*) AS total FROM report_workflow_drafts
-     WHERE client_name = ? AND employee_id = ?
+     WHERE client_name = ?
        AND status IN ('draft', 'pending', 'submitted')${draftClientScope}
        AND NOT EXISTS (SELECT 1 FROM report_submissions s
                        WHERE s.draft_id = report_workflow_drafts.id AND s.status = 'approved')`,
-    [clientName, req.user.id, ...(resolvedClientId > 0 ? [resolvedClientId] : [])],
+    [clientName, ...(resolvedClientId > 0 ? [resolvedClientId] : [])],
   );
   if (Number(draftCountRows[0]?.total || 0) >= 3) {
     throw httpError(409, 'This company already has 3 draft reports. Delete a previous draft before creating another.');
@@ -464,13 +462,12 @@ async function listClientDrafts(req, res) {
             (SELECT s.status FROM report_submissions s WHERE s.draft_id = d.id
              ORDER BY s.id DESC LIMIT 1) AS submission_status
      FROM report_workflow_drafts d
-     WHERE d.client_name = ? AND d.status IN ('draft', 'pending', 'submitted') AND d.employee_id = ?
+     WHERE d.client_name = ? AND d.status IN ('draft', 'pending', 'submitted')
        AND NOT EXISTS (SELECT 1 FROM report_submissions s WHERE s.draft_id = d.id AND s.status = 'approved')
        ${clientId > 0 ? 'AND d.client_id = ?' : ''}
        ${month ? 'AND d.reporting_month = ?' : ''}
      ORDER BY d.updated_at DESC, d.id DESC`,
-    [clientName, req.user.id,
-      ...(clientId > 0 ? [clientId] : []),
+    [clientName, ...(clientId > 0 ? [clientId] : []),
       ...(month ? [`${month}-01`] : [])],
   );
   return res.json({

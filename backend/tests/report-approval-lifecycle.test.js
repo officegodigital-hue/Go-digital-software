@@ -197,11 +197,11 @@ test('the author can reopen a pending report with the saved values', async () =>
   assert.equal(res.body.reportData.snapshots[0].metrics.views, '100');
 });
 
-test('another employee cannot edit a pending report', async () => {
+test('another handler assigned to the client can edit a pending report', async () => {
   const h = harness();
   const res = response();
   await h.controller.editRejectedSubmission({ user: { ...employee, id: 18 }, params: { id: 31 } }, res);
-  assert.equal(res.statusCode, 403);
+  assert.equal(res.statusCode, 200);
 });
 
 test('report admins see pending submissions even without client assignments', async () => {
