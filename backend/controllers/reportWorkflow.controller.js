@@ -22,6 +22,24 @@ const {
   findReportTemplateById,
 } = require('../services/reportTemplateLibrary.service');
 const { ensureReportWorkflowSchemaOnce } = require('../lib/ensureReportWorkflowSchema');
+const { ensureFullReportExportSchema } = require('../lib/ensureFullReportExportSchema');
+
+let reportWorkflowReady;
+function ensureReportWorkflowReady() {
+  if (!reportWorkflowReady) {
+    reportWorkflowReady = (async () => {
+      // Existing installations may have the workflow tables but lack the
+      // approval link/version columns added later. Ensure both sides before
+      // any request reads report_submissions.
+      await ensureReportWorkflowSchemaOnce(db);
+      await ensureFullReportExportSchema(db);
+    })().catch((error) => {
+      reportWorkflowReady = null;
+      throw error;
+    });
+  }
+  return reportWorkflowReady;
+}
 
 const PROVIDER_NAMES = {
   GOOGLE_BUSINESS_PROFILE: 'Google Business Profile',
@@ -81,6 +99,7 @@ async function pagesForTemplate(templateId) {
 }
 
 async function requireDraft(req, draftId, { readOnly = false } = {}) {
+  await ensureReportWorkflowReady();
   const [rows] = await db.query(
     `SELECT id, client_id, client_name, template_id, employee_id,
             report_name, reporting_month, status
@@ -239,7 +258,7 @@ async function getHistory(req, res) {
 }
 
 async function getClientWorkspace(req, res) {
-  await ensureReportWorkflowSchemaOnce(db);
+  await ensureReportWorkflowReady();
   const clientId = Number(req.params.clientId);
   if (!Number.isSafeInteger(clientId) || clientId < 1) {
     throw httpError(400, 'A valid client ID is required.');
@@ -355,7 +374,7 @@ async function getClientWorkspace(req, res) {
 }
 
 async function createDraft(req, res) {
-  await ensureReportWorkflowSchemaOnce(db);
+  await ensureReportWorkflowReady();
   const clientId = Number(req.body?.clientId);
   const templateId = Number(req.body?.templateId);
   const reportingMonth = String(req.body?.reportingMonth || '');
@@ -426,7 +445,7 @@ async function createDraft(req, res) {
 }
 
 async function listClientDrafts(req, res) {
-  await ensureReportWorkflowSchemaOnce(db);
+  await ensureReportWorkflowReady();
   const clientName = String(req.query.clientName || '').trim();
   const clientId = Number(req.query.clientId);
   const month = String(req.query.month || '');
