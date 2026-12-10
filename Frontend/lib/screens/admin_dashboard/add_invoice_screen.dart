@@ -836,6 +836,184 @@ void _selectClient(Map<String, dynamic> client) {
         );
       }
 
+
+      pw.Widget sopText(
+        String value, {
+        bool bold = false,
+        double fontSize = 10,
+        pw.TextAlign align = pw.TextAlign.left,
+      }) => pw.Text(
+        value,
+        textAlign: align,
+        style: pw.TextStyle(font: bold ? fontBold : font, fontSize: fontSize),
+      );
+
+      pw.Widget sopBullet(String value, {bool bold = false}) => pw.Padding(
+        padding: const pw.EdgeInsets.only(bottom: 6),
+        child: pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Container(
+              width: 4,
+              height: 4,
+              margin: const pw.EdgeInsets.only(top: 4),
+              decoration: const pw.BoxDecoration(
+                color: black,
+                shape: pw.BoxShape.circle,
+              ),
+            ),
+            pw.SizedBox(width: 12),
+            pw.Expanded(child: sopText(value, bold: bold, fontSize: 10)),
+          ],
+        ),
+      );
+
+      pw.Widget sopHeader() => pw.Container(
+        height: 35,
+        padding: const pw.EdgeInsets.fromLTRB(16, 12, 16, 14),
+        child: pw.Row(
+          children: [
+            pw.Expanded(child: pw.Container(height: 9, color: frameBlue)),
+            pw.SizedBox(width: 8),
+            pw.Container(width: 10, height: 9, color: frameBlue),
+            pw.SizedBox(width: 4),
+            pw.Container(width: 10, height: 9, color: frameBlue),
+            pw.SizedBox(width: 4),
+            pw.Container(width: 10, height: 9, color: frameBlue),
+            pw.SizedBox(width: 4),
+            pw.Container(width: 20, height: 9, color: frameBlue),
+          ],
+        ),
+      );
+
+      // Match the 16pt left/right inset used by the header line on every page.
+      pw.Widget standardFooter({bool showContact = true}) => pw.Padding(
+        padding: const pw.EdgeInsets.fromLTRB(16, 0, 16, 10),
+        child: pw.Column(
+          mainAxisSize: pw.MainAxisSize.min,
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: [
+            if (showContact)
+              pw.Padding(
+                padding: const pw.EdgeInsets.fromLTRB(4, 4, 4, 6),
+                child: sopText(
+                  'Office:  +91 94449 43094 | Email: godigitalmadras@gmail.com | Website: www.godigital.ind.in',
+                  bold: true,
+                  fontSize: 11,
+                  align: pw.TextAlign.left,
+                ),
+              ),
+            pw.Container(
+              color: frameBlue,
+              padding: const pw.EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+              child: pw.Column(
+                mainAxisSize: pw.MainAxisSize.min,
+                children: [
+                  pw.Text(
+                    'GO DIGITAL',
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(
+                      font: fontBold,
+                      fontSize: 10.5,
+                      color: white,
+                    ),
+                  ),
+                  pw.SizedBox(height: 2),
+                  pw.Text(
+                    'No. 14, Udhayasuriyan Nagar, Guduvancheri, Tamil Nadu 603202',
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(font: font, fontSize: 8.5, color: white),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+
+      pw.Widget firstPageBankDetails() => pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(horizontal: 20),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Align(
+              alignment: pw.Alignment.centerRight,
+              child: pw.SizedBox(
+                width: 80,
+                height: 80,
+                child: pw.Image(sealImage, fit: pw.BoxFit.contain),
+              ),
+            ),
+            pw.Text(
+              'BANK ACCOUNT DETAILS',
+              style: pw.TextStyle(
+                font: fontBold,
+                fontSize: 15,
+                decoration: pw.TextDecoration.underline,
+              ),
+            ),
+            pw.SizedBox(height: 3),
+            pw.Text(
+              'NAME: GO DIGITAL | BANK: IDFC FIRST BANK | A/C NO: 10075087276 | BRANCH: KILPAUK | IFSC: IDFB0080121',
+              style: pw.TextStyle(
+                font: fontBold,
+                fontSize: 9.5,
+                color: frameBlue,
+              ),
+            ),
+            pw.SizedBox(height: 3),
+            pw.Text(
+              'Office:  +91 94449 43094 | Email: godigitalmadras@gmail.com | Website: www.godigital.ind.in',
+              style: pw.TextStyle(font: fontBold, fontSize: 11),
+            ),
+          ],
+        ),
+      );
+
+      pw.Widget sopPage(List<pw.Widget> content, {bool includeSeal = false}) =>
+          pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: [
+              sopHeader(),
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                  children: [
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.fromLTRB(58, 10, 58, 0),
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Container(
+                            width: 124,
+                            height: 58,
+                            child: pw.Image(logoImage, fit: pw.BoxFit.contain),
+                          ),
+                          ...content,
+                        ],
+                      ),
+                    ),
+                    if (includeSeal) ...[
+                      pw.Spacer(),
+                      pw.Padding(
+                        padding: const pw.EdgeInsets.only(right: 20),
+                        child: pw.Align(
+                          alignment: pw.Alignment.centerRight,
+                          child: pw.SizedBox(
+                            width: 80,
+                            height: 80,
+                            child: pw.Image(sealImage, fit: pw.BoxFit.contain),
+                          ),
+                        ),
+                      ),
+                      pw.SizedBox(height: 8),
+                    ],
+                  ],
+                ),
+              ),
+              standardFooter(),
+            ],
+          );
       pdf.addPage(
         pw.Page(
           pageFormat: PdfPageFormat.a4,
@@ -1302,128 +1480,146 @@ void _selectClient(Map<String, dynamic> client) {
                 //   ),
                 // ),
               
-              pw.Column(
-  mainAxisSize: pw.MainAxisSize.min,
-  crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-  children: [
-    // SEAL
-    pw.Padding(
-  padding: const pw.EdgeInsets.symmetric(horizontal: 20),
-  child: 
-    pw.Row(
-      mainAxisAlignment: pw.MainAxisAlignment.end,
-      children: [
-        pw.Container(
-          width: 80,
-          height: 80,
-          child: pw.Image(
-            sealImage,
-            fit: pw.BoxFit.contain,
-          ),
-        ),
-      ],
-    ),
-    ),
-
-    // BANK DETAILS - immediately below seal
-    pw.Padding(
-  padding: const pw.EdgeInsets.symmetric(horizontal: 20),
-  child: 
-    pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        pw.Text(
-          'BANK ACCOUNT DETAILS',
-          style: pw.TextStyle(
-            font: fontBold,
-            fontSize: 15,
-            decoration: pw.TextDecoration.underline,
-          ),
-        ),
-        pw.SizedBox(height: 3),
-        pw.Text(
-          'NAME: GO DIGITAL | BANK: IDFC FIRST BANK | A/C NO: 10075087276 | BRANCH: KILPAUK | IFSC: IDFB0080121',
-          style: pw.TextStyle(
-            font: fontBold,
-            fontSize: 9.5,
-            color: frameBlue,
-          ),
-        ),
-        pw.SizedBox(height: 3),
-        pw.Text(
-          'Office: +91 94449 43094 | Email: godigitalindaras@gmail.com | Website: www.godigital.ind.in',
-          style: pw.TextStyle(
-            font: font,
-            fontSize: 12,
-          ),
-          textAlign: pw.TextAlign.left,
-        ),
-      ],
-    ),
-    ),
-
-    // FOOTER - immediately after bank details
-    pw.Container(
-            color: frameBlue,
-      width: double.infinity,
-      padding: const pw.EdgeInsets.symmetric(
-        horizontal: 20,
-        vertical: 8,
-      ),
-      child: pw.Column(
-        mainAxisSize: pw.MainAxisSize.min,
-        children: [
-          pw.Text(
-            'GO DIGITAL',
-            style: pw.TextStyle(
-              font: fontBold,
-              fontSize: 14,
-              color: white,
-            ),
-          ),
-          pw.SizedBox(height: 2),
-          pw.Text(
-            'No:14, Udaya Suriyan Nagar, Guduvanchery 603202 Near Olala Cafe',
-            style: pw.TextStyle(
-              font: font,
-              fontSize: 10,
-              color: white,
-            ),
-            textAlign: pw.TextAlign.center,
-          ),
-        ],
-      ),
-    ),
-  ],
-),
-              
+              firstPageBankDetails(),
+              pw.SizedBox(height: 4),
+              standardFooter(showContact: false),
               ],
             );
           },
         ),
       );
 
-      // Invoice print supplement: preserve the original invoice page above.
-      // Append the two supplied, unchanged SOP document pages in A4 order.
-      for (final sopPath in <String>[
-        'assets/images/invoice_sop_page_1.png',
-        'assets/images/invoice_sop_page_2.png',
-      ]) {
-        final bytes = (await rootBundle.load(sopPath)).buffer.asUint8List();
-        final sopImage = pw.MemoryImage(bytes);
-        pdf.addPage(
-          pw.Page(
-            pageFormat: PdfPageFormat.a4,
-            margin: pw.EdgeInsets.zero,
-            build: (pw.Context context) => pw.Image(
-              sopImage,
-              width: PdfPageFormat.a4.width,
-              height: PdfPageFormat.a4.height,
-              fit: pw.BoxFit.fill,
+      // Invoice print supplement: recreate the two SOP pages as native PDF
+      // widgets so the text remains sharp and the pages are not image copies.
+      pdf.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: pw.EdgeInsets.zero,
+          build: (pw.Context context) => sopPage([
+            pw.SizedBox(height: 6),
+            pw.Center(
+              child: sopText(
+                'DIGITAL MARKETING STANDARD OPERATING PROCEDURES (SOP)',
+                bold: true,
+                fontSize: 10.7,
+                align: pw.TextAlign.center,
+              ),
             ),
-          ),
-        );
-      }
+            pw.SizedBox(height: 32),
+            sopText(
+              'Client & Team Responsibilities',
+              bold: true,
+              fontSize: 10.8,
+            ),
+            pw.SizedBox(height: 14),
+            sopText('1. Teamwork', bold: true, fontSize: 10.6),
+            pw.SizedBox(height: 10),
+            sopText(
+              'The client and marketing team must work together with timely responses, approvals and honest feedback.',
+              fontSize: 10,
+            ),
+            pw.SizedBox(height: 14),
+            sopText('2. Digital Marketing Team', bold: true, fontSize: 10.6),
+            pw.SizedBox(height: 10),
+            sopBullet('Create ad copy, ads, posters and videos.'),
+            sopBullet('Maintain campaigns and implement action plans.'),
+            sopBullet(
+              'Review performance to improve growth and ROI (Return on Investment).',
+            ),
+            pw.SizedBox(height: 4),
+            sopText('3. Ads Manager', bold: true, fontSize: 10.6),
+            pw.SizedBox(height: 10),
+            sopBullet(
+              'Monitor campaigns and review poor-quality enquiries daily.',
+            ),
+            sopBullet('Exclude irrelevant search terms where supported.'),
+            sopBullet('Share daily enquiries, including email enquiries.'),
+            sopBullet('Optimize ads based on client feedback.'),
+            sopBullet(
+              'Focus on conversation-based enquiries; sales are not guaranteed.',
+            ),
+            sopBullet('Notify the client when the wallet reaches ₹200-₹300.'),
+            sopBullet('Support all agreed advertising platforms.'),
+            sopBullet(
+              'Request recharge in the same week if the budget is used within 7 days with proper quality leads.',
+            ),
+            pw.SizedBox(height: 4),
+            sopText(
+              '4. Budget breakdown for wallet amount',
+              bold: true,
+              fontSize: 10.6,
+            ),
+            pw.SizedBox(height: 12),
+            sopText('Proposed Every ₹100 split:', bold: true, fontSize: 10),
+            pw.SizedBox(height: 8),
+            sopBullet('50% - Reach / impressions: ₹50', bold: true),
+            sopBullet('32% - Clicks / conversations: ₹32', bold: true),
+            sopBullet('18% - Call to Action: ₹18', bold: true),
+            pw.SizedBox(height: 8),
+            sopText(
+              'Illustration only; this is not a fixed platform spending split. Clicks do not guarantee conversations.',
+              bold: true,
+              fontSize: 9.7,
+            ),
+            pw.SizedBox(height: 4),
+            sopText(
+              '₹100 ad spend + 18% GST = ₹118, where applicable.',
+              bold: true,
+              fontSize: 9.7,
+            ),
+          ]),
+        ),
+      );
+
+      pdf.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: pw.EdgeInsets.zero,
+          build: (pw.Context context) => sopPage([
+            pw.SizedBox(height: 36),
+            sopText('5. Client Responsibilities', bold: true, fontSize: 10.6),
+            pw.SizedBox(height: 14),
+            sopBullet(
+              'Maintain the weekly budget: ₹500 x 7 days = ₹3,500, plus applicable GST.',
+            ),
+            sopBullet(
+              'Recharge before the wallet reaches zero to avoid interruptions.',
+            ),
+            sopBullet('Give genuine daily feedback on lead quality.'),
+            sopBullet(
+              'Incorrect feedback can affect optimization and lead quality.',
+            ),
+            sopBullet('Respond promptly and follow up enquiries.'),
+            sopBullet('Share sales results to measure ROI.'),
+            pw.SizedBox(height: 10),
+            sopText('6. Growth', bold: true, fontSize: 10.6),
+            pw.SizedBox(height: 10),
+            sopText(
+              'Consistent funding, optimization and client follow-up support growth. 2x-5x growth is a target, not a guarantee.',
+              fontSize: 10,
+            ),
+            pw.SizedBox(height: 14),
+            sopText('7. Refund Policy', bold: true, fontSize: 10.6),
+            pw.SizedBox(height: 10),
+            sopBullet(
+              '100% service-fee refund if the ads manager fails to follow the agreed SOP and leads do not convert during the agreed review period.',
+            ),
+            sopBullet(
+              'No refund if the client fails to follow the agreed responsibilities and leads do not convert.',
+            ),
+            sopBullet('Consumed platform advertising spend is excluded.'),
+            pw.SizedBox(height: 28),
+            pw.Center(
+              child: sopText(
+                '*** Ad wallet recharge amounts may vary each week based on the client\'s Business. ***',
+                bold: true,
+                fontSize: 10.2,
+                align: pw.TextAlign.center,
+              ),
+            ),
+          ], includeSeal: true),
+        ),
+      );
       await Printing.layoutPdf(
         onLayout: (PdfPageFormat format) async => pdf.save(),
         name: 'Invoice_${invoiceNoController.text}',

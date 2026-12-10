@@ -1003,11 +1003,11 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
           : denseTerms
           ? 8.5
           : 10.2;
-      final termsBulletSize = veryDenseTerms
-          ? 8.0
+      final termsBulletDiameter = veryDenseTerms
+          ? 3.5
           : denseTerms
-          ? 9.0
-          : 10.8;
+          ? 4.0
+          : 4.5;
       final termsGap = veryDenseTerms
           ? 4.0
           : denseTerms
@@ -1109,7 +1109,15 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
                           child: pw.Row(
                             crossAxisAlignment: pw.CrossAxisAlignment.start,
                             children: [
-                              text('>', size: termsBulletSize, bold: true),
+                              pw.Container(
+                                width: termsBulletDiameter,
+                                height: termsBulletDiameter,
+                                margin: const pw.EdgeInsets.only(top: 4),
+                                decoration: const pw.BoxDecoration(
+                                  color: PdfColors.black,
+                                  shape: pw.BoxShape.circle,
+                                ),
+                              ),
                               pw.SizedBox(width: 9),
                               pw.Expanded(
                                 child: text(term, size: termsTextSize),
@@ -1142,6 +1150,7 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
               ),
               pw.Spacer(),
               termsSignatures(),
+              pw.Spacer(),
               pw.SizedBox(height: 8),
               footer(),
             ],
