@@ -189,16 +189,61 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
 
   Future<void> _download(Map<String, dynamic> s) async {
     final id = (s['id'] as num?)?.toInt() ?? 0;
-    final company = (s['company_name']?.toString() ?? 'Client')
-        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
-    final period = _period(s['report_month'], s['report_year'])
-        .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+    final company = (s['company_name']?.toString() ?? 'Client').replaceAll(
+      RegExp(r'[^A-Za-z0-9]+'),
+      '_',
+    );
+    final period = _period(
+      s['report_month'],
+      s['report_year'],
+    ).replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
     try {
       await _service.downloadSubmissionPdf(
         id: id,
         fileName: '${company}_Full_Report_$period.pdf',
       );
       _toast('Approved report downloaded.');
+    } catch (error) {
+      _toast(error.toString());
+    }
+  }
+
+  Future<void> _viewSlideNotes(Map<String, dynamic> s) async {
+    final id = (s['id'] as num?)?.toInt() ?? 0;
+    try {
+      final notes = await _service.submissionSlideNotes(id);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Employee slide notes'),
+          content: SizedBox(
+            width: 520,
+            child: notes.isEmpty
+                ? const Text('No internal notes were added to this report.')
+                : ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: notes.length,
+                    separatorBuilder: (_, _) => const Divider(),
+                    itemBuilder: (_, index) {
+                      final item = notes[index];
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.sticky_note_2_outlined),
+                        title: Text('Slide ${item['slideId'] ?? ''}'),
+                        subtitle: Text(item['note']?.toString() ?? ''),
+                      );
+                    },
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
     } catch (error) {
       _toast(error.toString());
     }
@@ -218,7 +263,8 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
                   const Expanded(
                     child: ReportHeroHeader(
                       title: 'Report Approvals',
-                      subtitle: 'Review and approve reports submitted by your team.',
+                      subtitle:
+                          'Review and approve reports submitted by your team.',
                       icon: Icons.fact_check_rounded,
                     ),
                   ),
@@ -312,10 +358,13 @@ class _ReportApprovalsScreenState extends State<ReportApprovalsScreen> {
                         child: _SubmissionCard(
                           submission: items[i],
                           onPreview: () => _preview(items[i]),
+                          onNotes: () => _viewSlideNotes(items[i]),
                           onDownload: () => _download(items[i]),
                           onApprove: () => _decide(items[i], true),
                           onReject: () => _decide(items[i], false),
-                          reviewing: _reviewingIds.contains((items[i]['id'] as num?)?.toInt()),
+                          reviewing: _reviewingIds.contains(
+                            (items[i]['id'] as num?)?.toInt(),
+                          ),
                         ),
                       ),
                     );
@@ -338,6 +387,7 @@ class _SubmissionCard extends StatelessWidget {
   const _SubmissionCard({
     required this.submission,
     required this.onPreview,
+    required this.onNotes,
     required this.onDownload,
     required this.onApprove,
     required this.onReject,
@@ -345,6 +395,7 @@ class _SubmissionCard extends StatelessWidget {
   });
   final Map<String, dynamic> submission;
   final VoidCallback onPreview;
+  final VoidCallback onNotes;
   final VoidCallback onDownload;
   final VoidCallback onApprove;
   final VoidCallback onReject;
@@ -426,6 +477,18 @@ class _SubmissionCard extends StatelessWidget {
               style: OutlinedButton.styleFrom(
                 foregroundColor: ReportBrand.blue,
                 side: const BorderSide(color: Color(0xffd1e2fb)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: onNotes,
+              icon: const Icon(Icons.sticky_note_2_outlined, size: 17),
+              label: const Text('Notes'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xff7557c8),
+                side: const BorderSide(color: Color(0xffddd2ff)),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),

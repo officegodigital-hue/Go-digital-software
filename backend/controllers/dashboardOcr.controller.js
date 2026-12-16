@@ -193,6 +193,71 @@ function extractProviderMetrics(text, provider) {
   return {};
 }
 
+// AI is an optional second pass over the OCR text. It is deliberately
+// constrained to the provider's existing form keys and can only add a value
+// the deterministic OCR did not find; it can never fabricate a new field or
+// replace a reliable OCR reading. When no report AI key is configured, the
+// normal local/Cloud OCR workflow remains unchanged.
+async function enrichMetricsWithAi(metrics, text, provider) {
+  const apiKey = String(process.env.OPENAI_API_KEY || '').trim();
+  const cleanText = String(text || '').trim();
+  const enabled = String(process.env.OPENAI_REPORT_IMAGE_ANALYSIS || '')
+    .trim().toLowerCase() === 'true';
+  if (!enabled || !apiKey || !cleanText) return { metrics, usedAi: false };
+
+  const allowedKeys = Object.keys(extractProviderMetrics('', provider));
+  if (!allowedKeys.length) return { metrics, usedAi: false };
+  try {
+    const response = await axios.post('https://api.openai.com/v1/chat/completions', {
+      model: process.env.OPENAI_REPORT_IMAGE_MODEL
+        || process.env.OPENAI_REPORT_PLAN_MODEL
+        || 'gpt-4o-mini',
+      response_format: { type: 'json_object' },
+      messages: [
+        {
+          role: 'system',
+          content: 'Extract only values explicitly present in the supplied OCR text. '
+            + 'Return a JSON object using only the allowed field keys. '
+            + 'Never estimate, infer, calculate, use null, or write placeholders. '
+            + 'Omit unreadable or absent fields.',
+        },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            provider,
+            allowed_field_keys: allowedKeys,
+            ocr_text: cleanText.slice(0, 12000),
+          }),
+        },
+      ],
+      temperature: 0,
+      max_tokens: 800,
+    }, {
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      timeout: Number(process.env.OPENAI_REPORT_IMAGE_TIMEOUT_MS) || 30000,
+    });
+    const parsed = JSON.parse(String(response.data?.choices?.[0]?.message?.content || '{}'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { metrics, usedAi: false };
+    }
+    const enriched = { ...metrics };
+    for (const key of allowedKeys) {
+      if (enriched[key] != null && String(enriched[key]).trim()) continue;
+      const value = parsed[key];
+      if (value == null || typeof value === 'object') continue;
+      const normalized = String(value).trim();
+      if (!normalized || normalized === '-' || normalized === '—') continue;
+      enriched[key] = normalized.slice(0, 200);
+    }
+    return { metrics: enriched, usedAi: true };
+  } catch (error) {
+    // A network/provider issue must not make a regular report upload fail.
+    console.error('Dashboard OCR: optional AI field extraction failed:',
+      error?.response?.data?.error?.message || error?.message || error);
+    return { metrics, usedAi: false };
+  }
+}
+
 // The client report uses template-specific field IDs. Cloud Vision returns
 // semantic names, so normalize them here before the app prefills Preview/Edit.
 function mapToPreviewFields(metrics, provider) {
@@ -468,9 +533,13 @@ async function analyzeDashboardImages(images, providerOverride, activeProviders,
     ...extractProviderMetrics(text, provider),
   }).filter(([, value]) =>
     value !== undefined && value !== null && String(value).trim()));
+  const aiResult = detectOnly
+    ? { metrics: rawMetrics, usedAi: false }
+    : await enrichMetricsWithAi(rawMetrics, text, provider);
   return {
-    metrics: detectOnly ? {} : mapToPreviewFields(rawMetrics, provider),
+    metrics: detectOnly ? {} : mapToPreviewFields(aiResult.metrics, provider),
     ...(detectOnly ? {} : { raw_text: text.slice(0, 8000) }),
+    ...(aiResult.usedAi ? { analysis_source: 'ocr_ai' } : { analysis_source: 'ocr' }),
     detected_provider: detected.name,
     provider_confidence: detected.confidence,
     detection_reason: detected.reason || null,

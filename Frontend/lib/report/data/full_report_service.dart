@@ -173,7 +173,9 @@ class FullReportService {
     downloadFile(Uint8List.fromList(response.bodyBytes), name, contentType);
   }
 
-  Future<List<Map<String, dynamic>>> previewReportSlides(Map<String, dynamic> payload) async {
+  Future<List<Map<String, dynamic>>> previewReportSlides(
+    Map<String, dynamic> payload,
+  ) async {
     final token = AuthSession.requireToken();
     final response = await http.post(
       Uri.parse('$_apiBaseUrl/report-export/preview/slides'),
@@ -187,7 +189,8 @@ class FullReportService {
     final body = _decodeMap(utf8.decode(response.bodyBytes));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw FullReportException(
-        body['message']?.toString() ?? 'Unable to render the PowerPoint slides.',
+        body['message']?.toString() ??
+            'Unable to render the PowerPoint slides.',
       );
     }
     return (body['slides'] as List).map((raw) {
@@ -306,11 +309,15 @@ class FullReportService {
         if (reportingMonth != null) 'month': reportingMonth,
       },
     );
-    final response = await http.get(uri, headers: {'Authorization': _authHeader});
+    final response = await http.get(
+      uri,
+      headers: {'Authorization': _authHeader},
+    );
     final body = _decodeMap(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw FullReportException(body['message']?.toString() ??
-          'Unable to load draft reports.');
+      throw FullReportException(
+        body['message']?.toString() ?? 'Unable to load draft reports.',
+      );
     }
     return (body['drafts'] as List? ?? const [])
         .whereType<Map>()
@@ -325,8 +332,9 @@ class FullReportService {
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final body = _decodeMap(response.body);
-      throw FullReportException(body['message']?.toString() ??
-          'Unable to delete the draft report.');
+      throw FullReportException(
+        body['message']?.toString() ?? 'Unable to delete the draft report.',
+      );
     }
   }
 
@@ -362,7 +370,48 @@ class FullReportService {
       );
     }
     final data = body['reportData'];
-    return data is Map ? Map<String, dynamic>.from(data) : null;
+    if (data is! Map) return null;
+    final result = Map<String, dynamic>.from(data);
+    final version = (body['dataVersion'] as num?)?.toInt();
+    if (version != null && version > 0) result['_draftDataVersion'] = version;
+    return result;
+  }
+
+  Future<void> uploadReportDraftAsset({
+    required int draftId,
+    required Uint8List bytes,
+    required String fileName,
+    required String mimeType,
+    required String provider,
+    String? slot,
+    String? creativeProvider,
+  }) async {
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse('$_apiBaseUrl/report-workflow/drafts/$draftId/assets'),
+    )
+      ..headers['Authorization'] = _authHeader
+      ..fields['provider'] = provider
+      ..fields['mimeType'] = mimeType
+      ..files.add(
+        http.MultipartFile.fromBytes(
+          'image',
+          bytes,
+          filename: fileName,
+        ),
+      );
+    if (slot != null && slot.isNotEmpty) request.fields['slot'] = slot;
+    if (creativeProvider != null && creativeProvider.isNotEmpty) {
+      request.fields['creativeProvider'] = creativeProvider;
+    }
+    final streamed = await request.send();
+    final response = await http.Response.fromStream(streamed);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw FullReportException(
+        _decodeMap(response.body)['message']?.toString() ??
+            'Unable to save the report image.',
+      );
+    }
   }
 
   Future<List<Map<String, dynamic>>> reportDraftScreenshots(int draftId) async {
@@ -373,7 +422,8 @@ class FullReportService {
     final body = _decodeMap(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw FullReportException(
-        body['message']?.toString() ?? 'Unable to load saved dashboard screenshots.',
+        body['message']?.toString() ??
+            'Unable to load saved dashboard screenshots.',
       );
     }
     final metadata = body['screenshots'];
@@ -384,20 +434,36 @@ class FullReportService {
         if (id == null || id < 1) return null;
         try {
           final image = await http.get(
-            Uri.parse('$_apiBaseUrl/report-workflow/drafts/$draftId/screenshots/$id/image'),
-            headers: {
-              'Authorization': _authHeader,
-              'Accept': 'image/*',
-            },
+            Uri.parse(
+              '$_apiBaseUrl/report-workflow/drafts/$draftId/screenshots/$id/image',
+            ),
+            headers: {'Authorization': _authHeader, 'Accept': 'image/*'},
           );
-          if (image.statusCode < 200 || image.statusCode >= 300 || image.bodyBytes.isEmpty) {
+          if (image.statusCode < 200 ||
+              image.statusCode >= 300 ||
+              image.bodyBytes.isEmpty) {
             return null;
+          }
+          Map<String, dynamic> metadata = <String, dynamic>{};
+          final rawMetadata = raw['image_metadata'];
+          if (rawMetadata is Map) {
+            metadata = Map<String, dynamic>.from(rawMetadata);
+          } else if (rawMetadata is String && rawMetadata.isNotEmpty) {
+            try {
+              final decoded = jsonDecode(rawMetadata);
+              if (decoded is Map) metadata = Map<String, dynamic>.from(decoded);
+            } catch (_) {}
           }
           return <String, dynamic>{
             'provider': raw['provider_name']?.toString() ?? 'NEEDS_PROVIDER',
+            if (raw['report_slot']?.toString().isNotEmpty == true)
+              'slot': raw['report_slot']?.toString(),
+            if (metadata['creativeProvider']?.toString().isNotEmpty == true)
+              'creativeProvider': metadata['creativeProvider']?.toString(),
             'bytesBase64': base64Encode(image.bodyBytes),
             'mimeType': raw['mime_type']?.toString() ?? 'image/jpeg',
-            'originalFilename': raw['original_filename']?.toString() ?? 'saved_dashboard',
+            'originalFilename':
+                raw['original_filename']?.toString() ?? 'saved_dashboard',
           };
         } catch (_) {
           // Keep loading other images if one saved file is unavailable.
@@ -408,9 +474,12 @@ class FullReportService {
     return restored.whereType<Map<String, dynamic>>().toList();
   }
 
-  Future<void> saveReportDraftData({
+  Future<Map<String, dynamic>> saveReportDraftData({
     required int draftId,
     required Map<String, dynamic> reportData,
+    required int dataVersion,
+    Map<String, dynamic>? baseReportData,
+    bool preserveSavedImages = false,
   }) async {
     final response = await http.put(
       Uri.parse('$_apiBaseUrl/report-workflow/drafts/$draftId/data'),
@@ -418,14 +487,20 @@ class FullReportService {
         'Authorization': _authHeader,
         'Content-Type': 'application/json',
       },
-      body: jsonEncode({'reportData': reportData}),
+      body: jsonEncode({
+        'reportData': reportData,
+        'dataVersion': dataVersion,
+        if (baseReportData != null) 'baseReportData': baseReportData,
+        'preserveSavedImages': preserveSavedImages,
+      }),
     );
+    final body = _decodeMap(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw FullReportException(
-        _decodeMap(response.body)['message']?.toString() ??
-          'Unable to save the report draft.',
+        body['message']?.toString() ?? 'Unable to save the report draft.',
       );
     }
+    return body;
   }
 
   Future<void> saveReportDraftFields({
@@ -604,7 +679,10 @@ class FullReportService {
         'Authorization': 'Bearer ${AuthSession.requireToken()}',
         'Content-Type': 'application/json',
       },
-      body: jsonEncode({'note': note ?? '', if (expectedVersion != null) 'expectedVersion': expectedVersion}),
+      body: jsonEncode({
+        'note': note ?? '',
+        if (expectedVersion != null) 'expectedVersion': expectedVersion,
+      }),
     );
     final body = _decodeMap(response.body);
     if (response.statusCode < 200 ||
@@ -614,6 +692,26 @@ class FullReportService {
         body['message']?.toString() ?? 'Unable to update the submission.',
       );
     }
+  }
+
+  Future<List<Map<String, dynamic>>> submissionSlideNotes(int id) async {
+    final response = await http.get(
+      Uri.parse('$_apiBaseUrl/report-export/submissions/$id/notes'),
+      headers: {'Authorization': 'Bearer ${AuthSession.requireToken()}'},
+    );
+    final body = _decodeMap(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw FullReportException(
+        body['message']?.toString() ?? 'Unable to load internal slide notes.',
+      );
+    }
+    return body['notes'] is List
+        ? List<Map<String, dynamic>>.from(
+            (body['notes'] as List).whereType<Map>().map(
+              (note) => Map<String, dynamic>.from(note),
+            ),
+          )
+        : <Map<String, dynamic>>[];
   }
 
   /// Downloads a submission's rendered PDF (used for an approved report).
@@ -627,11 +725,16 @@ class FullReportService {
       headers: {'Authorization': 'Bearer ${AuthSession.requireToken()}'},
     );
     if (response.statusCode != 200) {
-      throw FullReportException(_decodeMap(response.body)['message']?.toString() ??
-          'Unable to download the approved report.');
+      throw FullReportException(
+        _decodeMap(response.body)['message']?.toString() ??
+            'Unable to download the approved report.',
+      );
     }
-    downloadFile(response.bodyBytes, fileName,
-        response.headers['content-type'] ?? 'application/octet-stream');
+    downloadFile(
+      response.bodyBytes,
+      fileName,
+      response.headers['content-type'] ?? 'application/octet-stream',
+    );
   }
 
   String submissionPreviewUrl(int id) =>
@@ -644,19 +747,34 @@ class FullReportService {
     );
     final result = _decodeMap(response.body);
     if (response.statusCode != 200 || result['reportData'] is! Map) {
-      throw FullReportException(result['message']?.toString() ?? 'Unable to open this report.');
+      throw FullReportException(
+        result['message']?.toString() ?? 'Unable to open this report.',
+      );
     }
     return Map<String, dynamic>.from(result['reportData'] as Map);
   }
 
-  Future<void> updatePendingSubmission(int id, Map<String, dynamic> reportData) async {
+  Future<void> updatePendingSubmission(
+    int id,
+    Map<String, dynamic> reportData, {
+    bool preserveSavedImages = false,
+  }) async {
     final response = await http.put(
       Uri.parse('$_apiBaseUrl/report-export/submissions/$id'),
-      headers: {'Authorization': _authHeader, 'Content-Type': 'application/json'},
-      body: jsonEncode({'reportData': reportData}),
+      headers: {
+        'Authorization': _authHeader,
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'reportData': reportData,
+        'preserveSavedImages': preserveSavedImages,
+      }),
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw FullReportException(_decodeMap(response.body)['message']?.toString() ?? 'Unable to save this pending report.');
+      throw FullReportException(
+        _decodeMap(response.body)['message']?.toString() ??
+            'Unable to save this pending report.',
+      );
     }
   }
 
@@ -770,10 +888,13 @@ class FullReportService {
       headers: {'Authorization': 'Bearer ${AuthSession.requireToken()}'},
     );
     final body = _decodeMap(response.body);
-    if (response.statusCode < 200 || response.statusCode >= 300 ||
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
         body['reportData'] is! Map) {
-      throw FullReportException(body['message']?.toString() ??
-          'Unable to open this saved report for editing.');
+      throw FullReportException(
+        body['message']?.toString() ??
+            'Unable to open this saved report for editing.',
+      );
     }
     return Map<String, dynamic>.from(body['reportData'] as Map);
   }
@@ -859,10 +980,7 @@ class FullReportService {
   Future<Uint8List> previewReportTemplateBytes(int id) async {
     final response = await http.get(
       Uri.parse('$_apiBaseUrl/report-export/templates/$id/preview.pdf'),
-      headers: {
-        'Authorization': _authHeader,
-        'Accept': 'application/pdf',
-      },
+      headers: {'Authorization': _authHeader, 'Accept': 'application/pdf'},
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw FullReportException(
@@ -884,7 +1002,8 @@ class FullReportService {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final body = _decodeMap(response.body);
       throw FullReportException(
-        body['message']?.toString() ?? 'Unable to download the report template.',
+        body['message']?.toString() ??
+            'Unable to download the report template.',
       );
     }
     final name = fileName.toLowerCase().endsWith('.pptx')
@@ -934,7 +1053,9 @@ class FullReportService {
     }
     return body['data'] is List
         ? List<Map<String, dynamic>>.from(
-            (body['data'] as List).map((e) => Map<String, dynamic>.from(e as Map)),
+            (body['data'] as List).map(
+              (e) => Map<String, dynamic>.from(e as Map),
+            ),
           )
         : <Map<String, dynamic>>[];
   }
@@ -952,7 +1073,10 @@ class FullReportService {
     }
     return body['clients'] is List
         ? List<Map<String, dynamic>>.from(
-            (body['clients'] as List).map((e) => Map<String, dynamic>.from(e as Map)))
+            (body['clients'] as List).map(
+              (e) => Map<String, dynamic>.from(e as Map),
+            ),
+          )
         : <Map<String, dynamic>>[];
   }
 
@@ -969,7 +1093,10 @@ class FullReportService {
     }
     return body['employees'] is List
         ? List<Map<String, dynamic>>.from(
-            (body['employees'] as List).map((e) => Map<String, dynamic>.from(e as Map)))
+            (body['employees'] as List).map(
+              (e) => Map<String, dynamic>.from(e as Map),
+            ),
+          )
         : <Map<String, dynamic>>[];
   }
 
@@ -983,7 +1110,10 @@ class FullReportService {
   }) async {
     final response = await http.post(
       Uri.parse('$_apiBaseUrl/report-export/report-clients'),
-      headers: {'Authorization': _authHeader, 'Content-Type': 'application/json'},
+      headers: {
+        'Authorization': _authHeader,
+        'Content-Type': 'application/json',
+      },
       body: jsonEncode({
         'companyName': companyName,
         if (businessCategory != null) 'businessCategory': businessCategory,
@@ -1007,7 +1137,10 @@ class FullReportService {
   }) async {
     final response = await http.post(
       Uri.parse('$_apiBaseUrl/report-export/report-clients/assign'),
-      headers: {'Authorization': _authHeader, 'Content-Type': 'application/json'},
+      headers: {
+        'Authorization': _authHeader,
+        'Content-Type': 'application/json',
+      },
       body: jsonEncode({
         'companyName': companyName,
         'employeeId': employeeId,
@@ -1029,7 +1162,10 @@ class FullReportService {
   }) async {
     final response = await http.post(
       Uri.parse('$_apiBaseUrl/report-export/report-clients/revoke'),
-      headers: {'Authorization': _authHeader, 'Content-Type': 'application/json'},
+      headers: {
+        'Authorization': _authHeader,
+        'Content-Type': 'application/json',
+      },
       body: jsonEncode({
         'companyName': companyName,
         'employeeId': employeeId,
@@ -1074,7 +1210,10 @@ class FullReportService {
     }
     return body['templates'] is List
         ? List<Map<String, dynamic>>.from(
-            (body['templates'] as List).map((e) => Map<String, dynamic>.from(e as Map)))
+            (body['templates'] as List).map(
+              (e) => Map<String, dynamic>.from(e as Map),
+            ),
+          )
         : <Map<String, dynamic>>[];
   }
 
@@ -1086,7 +1225,10 @@ class FullReportService {
   }) async {
     final response = await http.post(
       Uri.parse('$_apiBaseUrl/report-export/templates'),
-      headers: {'Authorization': _authHeader, 'Content-Type': 'application/json'},
+      headers: {
+        'Authorization': _authHeader,
+        'Content-Type': 'application/json',
+      },
       body: jsonEncode({
         'bytesBase64': base64Encode(bytes),
         'fileName': fileName,
@@ -1157,7 +1299,10 @@ class FullReportService {
     }
     return body['pages'] is List
         ? List<Map<String, dynamic>>.from(
-            (body['pages'] as List).map((e) => Map<String, dynamic>.from(e as Map)))
+            (body['pages'] as List).map(
+              (e) => Map<String, dynamic>.from(e as Map),
+            ),
+          )
         : <Map<String, dynamic>>[];
   }
 

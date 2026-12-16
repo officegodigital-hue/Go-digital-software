@@ -17,6 +17,7 @@ const {
   getReportTemplate,
   submitReportForApproval,
   listSubmissions,
+  getSubmissionNotes,
   latestSubmissionStatus,
   previewSubmission,
   editRejectedSubmission,
@@ -125,6 +126,7 @@ router.put('/report-export/template', (req, res) => {
 router.post('/report-export/submit', submitReportForApproval);
 router.get('/report-export/submissions', listSubmissions);
 router.get('/report-export/submissions/status', latestSubmissionStatus);
+router.get('/report-export/submissions/:id/notes', getSubmissionNotes);
 router.get('/report-export/submissions/:id/preview.pdf', previewSubmission);
 router.get('/report-export/submissions/:id/edit', editRejectedSubmission);
 router.put('/report-export/submissions/:id', updatePendingSubmission);

@@ -221,7 +221,7 @@ class _ClientMonthlyReportsScreenState
         runSpacing: 12,
         children: [
           for (final card in cards)
-            SizedBox(width: width, height: width, child: card),
+            SizedBox(width: width, height: width * 1.18, child: card),
         ],
       );
     },
@@ -264,7 +264,8 @@ class _ClientMonthlyReportsScreenState
                         if (providers.isNotEmpty) ...[
                           SectionTitle(
                             title: 'Platforms',
-                            subtitle: '$submittedPlatforms of ${providers.length} platforms submitted',
+                            subtitle:
+                                '$submittedPlatforms of ${providers.length} platforms submitted',
                             icon: Icons.dashboard_outlined,
                           ),
                           const SizedBox(height: 12),
@@ -323,16 +324,22 @@ class _ClientMonthlyReportsScreenState
                                       period,
                                     )
                                   : null,
-                              onEdit: submission['can_edit'] == true &&
-                                      const ['pending', 'rejected'].contains(submission['status'])
+                              onEdit:
+                                  submission['can_edit'] == true &&
+                                      const [
+                                        'pending',
+                                        'rejected',
+                                      ].contains(submission['status'])
                                   ? () async {
                                       await _newReport(
                                         month: month.month,
                                         year: month.year,
-                                        editSubmissionId: submission['status'] == 'pending'
+                                        editSubmissionId:
+                                            submission['status'] == 'pending'
                                             ? (submission['id'] as num).toInt()
                                             : null,
-                                        reviseSubmissionId: submission['status'] == 'rejected'
+                                        reviseSubmissionId:
+                                            submission['status'] == 'rejected'
                                             ? (submission['id'] as num).toInt()
                                             : null,
                                       );
@@ -391,29 +398,34 @@ class _ClientMonthlyReportsScreenState
   }
 
   void _reload() {
-    final reports = _service
-        .clientReportHistory(companyName: _name)
-        .then(
-          (reports) => reports
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList(),
-        );
+    // Approved archive files are deliberately admin-only. Page and Ads
+    // Handlers still need the client workspace, so their monthly page is fed
+    // entirely by the shared draft and submission APIs that they are allowed
+    // to open. Previously this admin-only request made the entire page show
+    // "Could not load monthly reports" after a valid Task Manager assignment.
+    final reports = widget.canManageReports
+        ? _service
+              .clientReportHistory(companyName: _name)
+              .then(
+                (reports) => reports
+                    .whereType<Map>()
+                    .map((e) => Map<String, dynamic>.from(e))
+                    .toList(),
+              )
+        : Future<List<Map<String, dynamic>>>.value(const []);
     // A shared client workspace shows submissions from either assigned handler.
     final submissions = _service.listSubmissions(company: _name);
     final drafts = _service.clientDrafts(
       clientName: _name,
       clientId: int.tryParse('${widget.client['id'] ?? ''}'),
     );
-    _monthlyFuture = Future.wait([
-      reports,
-      submissions,
-      drafts,
-    ]).then((items) => (
-      reports: items[0],
-      submissions: items[1],
-      drafts: _draftFolderItems(items[2], items[1]),
-    ));
+    _monthlyFuture = Future.wait([reports, submissions, drafts]).then(
+      (items) => (
+        reports: items[0],
+        submissions: items[1],
+        drafts: _draftFolderItems(items[2], items[1]),
+      ),
+    );
   }
 
   List<Map<String, dynamic>> _draftFolderItems(
@@ -426,7 +438,9 @@ class _ClientMonthlyReportsScreenState
         .map((draft) => Map<String, dynamic>.from(draft))
         .toList();
     final linkedIds = items
-        .map((draft) => '${draft['submission_id'] ?? draft['submissionId'] ?? ''}')
+        .map(
+          (draft) => '${draft['submission_id'] ?? draft['submissionId'] ?? ''}',
+        )
         .where((id) => id.isNotEmpty)
         .toSet();
     final draftIds = items.map((draft) => '${draft['id']}').toSet();
@@ -455,7 +469,9 @@ class _ClientMonthlyReportsScreenState
     return items;
   }
 
-  Future<List<Map<String, dynamic>>> _loadDraftFolderItems({DateTime? month}) async {
+  Future<List<Map<String, dynamic>>> _loadDraftFolderItems({
+    DateTime? month,
+  }) async {
     final loaded = await Future.wait([
       _service.clientDrafts(
         clientName: _name,
@@ -488,20 +504,24 @@ class _ClientMonthlyReportsScreenState
   }
 
   Future<void> _openDraftFolder({DateTime? month}) async {
-    Future<List<Map<String, dynamic>>> loadDrafts() => _loadDraftFolderItems(month: month);
+    Future<List<Map<String, dynamic>>> loadDrafts() =>
+        _loadDraftFolderItems(month: month);
     var draftsFuture = loadDrafts();
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => StatefulBuilder(
           builder: (context, refreshFolder) => Scaffold(
             appBar: AppBar(
-              title: Text(month == null
-                  ? 'Draft Reports'
-                  : '${_monthLabel(month.month, month.year)} Draft Reports'),
+              title: Text(
+                month == null
+                    ? 'Draft Reports'
+                    : '${_monthLabel(month.month, month.year)} Draft Reports',
+              ),
               actions: [
                 IconButton(
                   tooltip: 'Refresh draft reports',
-                  onPressed: () => refreshFolder(() => draftsFuture = loadDrafts()),
+                  onPressed: () =>
+                      refreshFolder(() => draftsFuture = loadDrafts()),
                   icon: const Icon(Icons.refresh_rounded),
                 ),
               ],
@@ -510,7 +530,9 @@ class _ClientMonthlyReportsScreenState
               future: draftsFuture,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
-                  return Center(child: Text('Could not load drafts: ${snapshot.error}'));
+                  return Center(
+                    child: Text('Could not load drafts: ${snapshot.error}'),
+                  );
                 }
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
@@ -530,30 +552,42 @@ class _ClientMonthlyReportsScreenState
                           draftsFuture = loadDrafts();
                           if (context.mounted) refreshFolder(() {});
                         },
-                        onDelete: draft['status'] == 'pending' || draft['status'] == 'submitted'
+                        onDelete:
+                            draft['status'] == 'pending' ||
+                                draft['status'] == 'submitted'
                             ? null
                             : () async {
-                          final id = (draft['id'] as num).toInt();
-                          final shouldDelete = await showDialog<bool>(
-                            context: context,
-                            builder: (dialogContext) => AlertDialog(
-                              title: const Text('Delete draft report?'),
-                              content: Text('Delete ${draft['report_name'] ?? 'this draft'}? This will remove its saved values and screenshots.'),
-                              actions: [
-                                TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
-                                FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Delete draft')),
-                              ],
-                            ),
-                          );
-                          if (shouldDelete != true) return;
-                          try {
-                            await _service.deleteClientDraft(id);
-                            draftsFuture = loadDrafts();
-                            if (context.mounted) refreshFolder(() {});
-                          } catch (error) {
-                            if (context.mounted) _toast('$error');
-                          }
-                        },
+                                final id = (draft['id'] as num).toInt();
+                                final shouldDelete = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dialogContext) => AlertDialog(
+                                    title: const Text('Delete draft report?'),
+                                    content: Text(
+                                      'Delete ${draft['report_name'] ?? 'this draft'}? This will remove its saved values and screenshots.',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(dialogContext, false),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () =>
+                                            Navigator.pop(dialogContext, true),
+                                        child: const Text('Delete draft'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (shouldDelete != true) return;
+                                try {
+                                  await _service.deleteClientDraft(id);
+                                  draftsFuture = loadDrafts();
+                                  if (context.mounted) refreshFolder(() {});
+                                } catch (error) {
+                                  if (context.mounted) _toast('$error');
+                                }
+                              },
                       ),
                   ]),
                 );
@@ -793,12 +827,17 @@ class _ClientMonthlyReportsScreenState
       'assignedHandlers': widget.client['assignedHandlers'],
       'existingReports': const <dynamic>[],
       'canManageReports': widget.canManageReports,
-      'enforcePlatformOwnership': !widget.canManageReports,
+      // A Task Manager assignment opens one shared report draft. Page and Ads
+      // Handlers can review and complete the same client report, regardless
+      // of which platform was originally listed beside their name.
+      'enforcePlatformOwnership': false,
       if (reviseSubmissionId != null) 'reviseSubmissionId': reviseSubmissionId,
       if (editSubmissionId != null) 'editSubmissionId': editSubmissionId,
       if (resumeDraftId != null) 'resumeDraftId': resumeDraftId,
-      'startFreshReport': reviseSubmissionId == null &&
-          editSubmissionId == null && resumeDraftId == null,
+      'startFreshReport':
+          reviseSubmissionId == null &&
+          editSubmissionId == null &&
+          resumeDraftId == null,
       if (_logoBase64 != null) 'companyLogoBase64': _logoBase64,
       'companyLogoMimeType':
           _editedLogoMimeType ?? widget.client['logoMimeType'],
@@ -898,10 +937,8 @@ class _ClientMonthlyReportsScreenState
                     ..sort((a, b) => b.compareTo(a));
                   return _monthGrid([
                     _NewReportCard(
-                      onTap: () => _beginNewReport(
-                        month: now.month,
-                        year: now.year,
-                      ),
+                      onTap: () =>
+                          _beginNewReport(month: now.month, year: now.year),
                     ),
                     _DraftFolderCard(
                       count: data.drafts.length,
@@ -1410,7 +1447,8 @@ class _SubmissionCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (onEdit != null && const ['pending', 'rejected'].contains(status))
+                if (onEdit != null &&
+                    const ['pending', 'rejected'].contains(status))
                   OutlinedButton.icon(
                     onPressed: onEdit,
                     icon: const Icon(Icons.edit_outlined, size: 16),
@@ -1552,7 +1590,10 @@ class _AssignedMonthCard extends StatelessWidget {
                             for (final provider in providers)
                               Tooltip(
                                 message: provider.label,
-                                child: ProviderLogo(provider: provider, size: 20),
+                                child: ProviderLogo(
+                                  provider: provider,
+                                  size: 20,
+                                ),
                               ),
                           ],
                         ),
@@ -1608,11 +1649,13 @@ class _DraftFolderCard extends StatelessWidget {
         decoration: BoxDecoration(
           gradient: _brandGrad,
           borderRadius: BorderRadius.circular(20),
-          boxShadow: [BoxShadow(
-            color: _blue.withValues(alpha: .32),
-            blurRadius: 18,
-            offset: const Offset(0, 9),
-          )],
+          boxShadow: [
+            BoxShadow(
+              color: _blue.withValues(alpha: .32),
+              blurRadius: 18,
+              offset: const Offset(0, 9),
+            ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1625,19 +1668,31 @@ class _DraftFolderCard extends StatelessWidget {
                 color: Colors.white.withValues(alpha: .22),
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: const Icon(Icons.folder_open_rounded,
-                  color: Colors.white, size: 26),
+              child: const Icon(
+                Icons.folder_open_rounded,
+                color: Colors.white,
+                size: 26,
+              ),
             ),
             const Spacer(),
-            const Text('Draft Reports', style: TextStyle(
-              fontSize: 18, fontWeight: FontWeight.w900, color: Colors.white,
-            )),
+            const Text(
+              'Draft Reports',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+              ),
+            ),
             const SizedBox(height: 5),
-            Text(count == null
-                ? 'Open saved drafts for this month'
-                : '$count draft or pending report${count == 1 ? '' : 's'} · Continue editing',
-              style: TextStyle(color: Colors.white.withValues(alpha: .9),
-                  fontSize: 12.5)),
+            Text(
+              count == null
+                  ? 'Open saved drafts for this month'
+                  : '$count draft or pending report${count == 1 ? '' : 's'} · Continue editing',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: .9),
+                fontSize: 12.5,
+              ),
+            ),
           ],
         ),
       ),
@@ -1655,17 +1710,24 @@ class _DraftProviderProgress extends StatelessWidget {
     if (items.isEmpty) {
       return Text(
         'No providers started yet',
-        style: TextStyle(color: Colors.white.withValues(alpha: .88), fontSize: 11.5),
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: .88),
+          fontSize: 11.5,
+        ),
       );
     }
-    final started = items.where((item) =>
-      item['status']?.toString().toLowerCase() != 'not started').length;
+    final uploaded = items
+        .where((item) {
+          final status = item['status']?.toString().toLowerCase();
+          return status == 'uploaded' || status == 'reviewed';
+        })
+        .length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          '$started of ${items.length} providers started',
+          '$uploaded of ${items.length} providers have dashboard images',
           style: TextStyle(
             color: Colors.white.withValues(alpha: .96),
             fontSize: 11.5,
@@ -1676,7 +1738,7 @@ class _DraftProviderProgress extends StatelessWidget {
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: LinearProgressIndicator(
-            value: items.isEmpty ? 0 : started / items.length,
+            value: items.isEmpty ? 0 : uploaded / items.length,
             minHeight: 4,
             backgroundColor: Colors.white.withValues(alpha: .24),
             valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
@@ -1697,7 +1759,8 @@ class _DraftProviderProgress extends StatelessWidget {
               'selected' => 'Selected',
               _ => status,
             };
-            final done = status.toLowerCase() == 'values entered' ||
+            final done =
+                status.toLowerCase() == 'values entered' ||
                 status.toLowerCase() == 'reviewed';
             return Tooltip(
               message: '$label · $statusLabel',
@@ -1706,7 +1769,9 @@ class _DraftProviderProgress extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: .16),
                   borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: Colors.white.withValues(alpha: .25)),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: .25),
+                  ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -1715,11 +1780,18 @@ class _DraftProviderProgress extends StatelessWidget {
                     const SizedBox(width: 4),
                     Text(
                       label,
-                      style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(width: 4),
-                    Icon(done ? Icons.check_circle : Icons.pending_outlined,
-                        size: 12, color: Colors.white),
+                    Icon(
+                      done ? Icons.check_circle : Icons.pending_outlined,
+                      size: 12,
+                      color: Colors.white,
+                    ),
                   ],
                 ),
               ),
@@ -1732,7 +1804,11 @@ class _DraftProviderProgress extends StatelessWidget {
 }
 
 class _DraftReportCard extends StatelessWidget {
-  const _DraftReportCard({required this.draft, required this.onTap, required this.onDelete});
+  const _DraftReportCard({
+    required this.draft,
+    required this.onTap,
+    required this.onDelete,
+  });
 
   final Map<String, dynamic> draft;
   final VoidCallback onTap;
@@ -1741,10 +1817,18 @@ class _DraftReportCard extends StatelessWidget {
   List<Map<String, dynamic>> get _providerProgress {
     final raw = draft['providerProgress'];
     if (raw is List && raw.isNotEmpty) {
-      return raw.whereType<Map>().map((entry) => Map<String, dynamic>.from(entry)).toList();
+      return raw
+          .whereType<Map>()
+          .map((entry) => Map<String, dynamic>.from(entry))
+          .toList();
     }
     return (draft['providers'] as List? ?? const [])
-        .map((provider) => <String, dynamic>{'provider': provider, 'status': 'started'})
+        .map(
+          (provider) => <String, dynamic>{
+            'provider': provider,
+            'status': 'started',
+          },
+        )
         .toList();
   }
 
@@ -1796,23 +1880,35 @@ class _DraftReportCard extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: .22),
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: Colors.white.withValues(alpha: .35)),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: .35),
+                          ),
                         ),
-                        child: const Icon(Icons.edit_document, color: Colors.white, size: 26),
+                        child: const Icon(
+                          Icons.edit_document,
+                          color: Colors.white,
+                          size: 26,
+                        ),
                       ),
                       const Spacer(),
-                      if (draft['status'] == 'pending' || draft['status'] == 'submitted')
+                      if (draft['status'] == 'pending' ||
+                          draft['status'] == 'submitted')
                         const StatusBadge('pending'),
-                      if (onDelete != null) IconButton(
-                        tooltip: 'Delete draft',
-                        onPressed: onDelete,
-                        icon: const Icon(Icons.delete_outline, color: Colors.white),
-                      ),
+                      if (onDelete != null)
+                        IconButton(
+                          tooltip: 'Delete draft',
+                          onPressed: onDelete,
+                          icon: const Icon(
+                            Icons.delete_outline,
+                            color: Colors.white,
+                          ),
+                        ),
                     ],
                   ),
                   const Spacer(),
                   Text(
-                    draft['status'] == 'pending' || draft['status'] == 'submitted'
+                    draft['status'] == 'pending' ||
+                            draft['status'] == 'submitted'
                         ? 'Pending Report'
                         : 'Draft Report',
                     style: const TextStyle(
@@ -1834,6 +1930,18 @@ class _DraftReportCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   _DraftProviderProgress(items: _providerProgress),
+                  if ((draft['posterImageCount'] as num? ?? 0) > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 7),
+                      child: Text(
+                        '${draft['posterImageCount']} poster image${(draft['posterImageCount'] as num) == 1 ? '' : 's'} saved',
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: .92),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),

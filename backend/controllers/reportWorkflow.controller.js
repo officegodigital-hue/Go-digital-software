@@ -2,6 +2,12 @@
 
 const db = require('../config/db');
 const { createHash } = require('node:crypto');
+const {
+  extractEmbeddedReportImages,
+  appendStoredDraftImage,
+  hydrateStoredDraftImages,
+  replaceStoredDraftImages,
+} = require('../lib/reportDraftImages');
 const { analyzeDashboardImages } = require('./dashboardOcr.controller');
 const {
   downloadFullReportPpt,
@@ -62,6 +68,124 @@ function httpError(status, message) {
   return error;
 }
 
+// If MySQL has already closed a connection (for example after a legacy
+// max_allowed_packet failure), rollback itself throws "Can't add new command
+// when connection is in closed state". Keep the original query error so the
+// route can return/log the actual cause and the pool can discard the socket.
+async function rollbackPreservingError(connection, originalError, label) {
+  try {
+    await connection.rollback();
+  } catch (rollbackError) {
+    console.error(`${label} rollback skipped after database disconnect:`, rollbackError.message);
+  }
+  return originalError;
+}
+
+function releaseConnection(connection) {
+  try {
+    connection.release();
+  } catch (releaseError) {
+    console.warn('Report workflow database connection release skipped:', releaseError.message);
+  }
+}
+
+function isObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function sameValue(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function imageKey(image) {
+  return [
+    String(image?.provider || ''),
+    String(image?.slot || ''),
+    String(image?.originalFilename || ''),
+    String(image?.bytesBase64 || ''),
+  ].join('|');
+}
+
+function mergeImages(current, incoming) {
+  const merged = [];
+  const seen = new Set();
+  for (const image of [...(Array.isArray(current) ? current : []), ...(Array.isArray(incoming) ? incoming : [])]) {
+    const key = imageKey(image);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(image);
+  }
+  return merged;
+}
+
+function arrayIdentity(values) {
+  if (!Array.isArray(values) || !values.length) return null;
+  if (values.every((value) => isObject(value) && value.provider != null)) {
+    return (value) => `provider:${value.provider}`;
+  }
+  if (values.every((value) => isObject(value) && value.slot != null)) {
+    return (value) => `slot:${value.slot}`;
+  }
+  return null;
+}
+
+// Three-way merge only runs when two handlers saved the same shared draft at
+// nearly the same time. A field untouched in this browser keeps the newer
+// server value; a field changed here keeps the employee's latest value.
+function mergeDraftValue(current, base, incoming, field = '') {
+  if (sameValue(incoming, base)) return current;
+  if (sameValue(current, base)) return incoming;
+
+  if (field === 'screenshots' || field === 'allScreenshots') {
+    return mergeImages(current, incoming);
+  }
+
+  if (isObject(current) && isObject(base) && isObject(incoming)) {
+    const output = {};
+    const keys = new Set([
+      ...Object.keys(current),
+      ...Object.keys(base),
+      ...Object.keys(incoming),
+    ]);
+    for (const key of keys) {
+      output[key] = mergeDraftValue(current[key], base[key], incoming[key], key);
+    }
+    return output;
+  }
+
+  const identify = arrayIdentity(current) || arrayIdentity(base) || arrayIdentity(incoming);
+  if (identify && Array.isArray(current) && Array.isArray(base) && Array.isArray(incoming)) {
+    const toMap = (values) => new Map(values.map((value) => [identify(value), value]));
+    const currentMap = toMap(current);
+    const baseMap = toMap(base);
+    const incomingMap = toMap(incoming);
+    const keys = new Set([...currentMap.keys(), ...baseMap.keys(), ...incomingMap.keys()]);
+    return [...keys].map((key) => mergeDraftValue(
+      currentMap.get(key), baseMap.get(key), incomingMap.get(key), field,
+    ));
+  }
+
+  // Both editors changed exactly the same scalar. Preserve the latest save
+  // from this employee and tell the client that a merge occurred.
+  return incoming;
+}
+
+function applySavedImages(value, current) {
+  const data = { ...value };
+  for (const key of ['screenshots', 'allScreenshots']) {
+    if (Array.isArray(current?.[key])) data[key] = current[key];
+  }
+  return data;
+}
+
+function draftMetadata(value) {
+  if (!isObject(value)) return {};
+  const data = { ...value };
+  delete data.screenshots;
+  delete data.allScreenshots;
+  return data;
+}
+
 function providerName(value) {
   const key = String(value || '').toUpperCase().replace(/[^A-Z0-9]+/g, '_');
   return PROVIDER_NAMES[key] || String(value || '').replaceAll('_', ' ');
@@ -74,18 +198,15 @@ function fieldKey(value) {
 
 function validImageFile(file) {
   const bytes = file.buffer;
-  if (file.mimetype === 'image/png') {
-    return bytes.length >= 8
-      && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-  }
-  if (file.mimetype === 'image/jpeg') {
-    return bytes.length >= 3 && bytes[0] === 0xff
-      && bytes[1] === 0xd8 && bytes[2] === 0xff;
-  }
-  return file.mimetype === 'image/webp'
-    && bytes.length >= 12
-    && bytes.toString('ascii', 0, 4) === 'RIFF'
-    && bytes.toString('ascii', 8, 12) === 'WEBP';
+  // Browser multipart requests may label a converted XFile as
+  // application/octet-stream. Trust the validated raster signature, not a
+  // browser-provided MIME label, so a safe image cannot vanish after upload.
+  return (bytes.length >= 8
+      && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
+    || (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
+    || (bytes.length >= 12
+      && bytes.toString('ascii', 0, 4) === 'RIFF'
+      && bytes.toString('ascii', 8, 12) === 'WEBP');
 }
 
 async function activeTemplate() {
@@ -126,11 +247,14 @@ async function requireDraft(req, draftId, { readOnly = false } = {}) {
 async function getDraftData(req, res) {
   const draft = await requireDraft(req, req.params.draftId, { readOnly: true });
   const [rows] = await db.query(
-    'SELECT report_data FROM report_workflow_drafts WHERE id = ? LIMIT 1',
+    'SELECT report_data, data_version FROM report_workflow_drafts WHERE id = ? LIMIT 1',
     [draft.id],
   );
   const stored = rows[0]?.report_data;
-  if (stored == null) return res.json({ success: true, reportData: null });
+  const dataVersion = Number(rows[0]?.data_version) || 1;
+  if (stored == null) {
+    return res.json({ success: true, reportData: null, dataVersion });
+  }
   let reportData;
   try {
     reportData = JSON.parse(Buffer.isBuffer(stored)
@@ -140,7 +264,12 @@ async function getDraftData(req, res) {
     console.error('Stored report draft data is invalid:', error.message);
     throw httpError(500, 'The saved report draft data could not be read.');
   }
-  return res.json({ success: true, reportData });
+  // The editor needs actual image bytes to rebuild its Upload screen. Keep
+  // report_data compact at rest, then hydrate only this draft-open response
+  // from the separately chunked image records. This is also a safe fallback
+  // when the individual image endpoint is delayed by the browser.
+  reportData = await hydrateStoredDraftImages(db, draft.id, reportData);
+  return res.json({ success: true, reportData, dataVersion });
 }
 
 async function saveDraftData(req, res) {
@@ -155,25 +284,20 @@ async function saveDraftData(req, res) {
   if (!(await canEditReportPlatforms(db, req.user, draft.client_name, payloadPlatforms(reportData)))) {
     throw httpError(403, 'You can edit report data only for platforms assigned to you.');
   }
+  const requestedVersion = Number(req.body?.dataVersion);
+  const baseReportData = isObject(req.body?.baseReportData)
+    ? req.body.baseReportData
+    : null;
+  const preserveSavedImages = req.body?.preserveSavedImages === true;
   const period = draft.reporting_month instanceof Date
     ? `${draft.reporting_month.getFullYear()}-${String(draft.reporting_month.getMonth() + 1).padStart(2, '0')}`
     : String(draft.reporting_month).slice(0, 7);
   const [reportYear, reportMonth] = period.split('-').map(Number);
-  const serialized = JSON.stringify({
-    ...reportData,
-    draftId: Number(draft.id),
-    clientId: Number(draft.client_id),
-    clientName: draft.client_name,
-    reportYear,
-    reportMonth,
-  });
-  const payload = Buffer.from(serialized);
-  const digest = createHash('sha256').update(payload).digest('hex');
   const connection = await db.getConnection();
   try {
     await connection.beginTransaction();
     const [[lockedDraft]] = await connection.query(
-      'SELECT status FROM report_workflow_drafts WHERE id = ? FOR UPDATE',
+      'SELECT status, report_data, data_version FROM report_workflow_drafts WHERE id = ? FOR UPDATE',
       [draft.id],
     );
     if (!lockedDraft) throw httpError(404, 'Report draft not found.');
@@ -186,10 +310,51 @@ async function saveDraftData(req, res) {
     if (lockedDraft.status === 'approved' || submissions.some((row) => row.status === 'approved')) {
       throw httpError(409, 'This report has been approved and can no longer be edited.');
     }
+    let savedData = {};
+    if (lockedDraft.report_data != null) {
+      try {
+        savedData = JSON.parse(Buffer.isBuffer(lockedDraft.report_data)
+          ? lockedDraft.report_data.toString('utf8')
+          : String(lockedDraft.report_data));
+      } catch (_) {
+        // A malformed legacy payload must not prevent a new valid draft save.
+        savedData = {};
+      }
+    }
+    const currentVersion = Number(lockedDraft.data_version) || 1;
+    const versionMismatch = Number.isSafeInteger(requestedVersion)
+      && requestedVersion > 0
+      && requestedVersion !== currentVersion;
+    // A browser that has already resolved one conflict keeps its original
+    // local baseline. Continue three-way merging later saves until its UI has
+    // caught up, even though it now knows the newer numeric revision.
+    const merged = Boolean(baseReportData) && (versionMismatch
+      || !sameValue(draftMetadata(savedData), baseReportData));
+    let savedReportData = merged && baseReportData
+      ? mergeDraftValue(savedData, baseReportData, reportData)
+      : reportData;
+    if (preserveSavedImages) {
+      savedReportData = applySavedImages(savedReportData, savedData);
+    }
+    const embeddedImages = extractEmbeddedReportImages(savedReportData);
+    if (!preserveSavedImages && embeddedImages.hasImageCollection) {
+      await replaceStoredDraftImages(connection, draft.id, embeddedImages.images);
+    }
+    savedReportData = {
+      ...embeddedImages.reportData,
+      draftId: Number(draft.id),
+      clientId: Number(draft.client_id),
+      clientName: draft.client_name,
+      reportYear,
+      reportMonth,
+    };
+    const payload = Buffer.from(JSON.stringify(savedReportData));
+    const digest = createHash('sha256').update(payload).digest('hex');
     const pending = submissions.filter((row) => row.status === 'pending');
     await connection.query(
       `UPDATE report_workflow_drafts
-       SET report_data = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+       SET report_data = ?, status = ?, data_version = data_version + 1,
+           updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
       [payload, pending.length ? 'pending' : lockedDraft.status, draft.id],
     );
@@ -201,12 +366,16 @@ async function saveDraftData(req, res) {
       );
     }
     await connection.commit();
-    return res.json({ success: true, status: pending.length ? 'pending' : lockedDraft.status });
+    return res.json({
+      success: true,
+      status: pending.length ? 'pending' : lockedDraft.status,
+      dataVersion: currentVersion + 1,
+      merged,
+    });
   } catch (error) {
-    await connection.rollback();
-    throw error;
+    throw await rollbackPreservingError(connection, error, 'Report draft save');
   } finally {
-    connection.release();
+    releaseConnection(connection);
   }
 }
 
@@ -229,14 +398,9 @@ async function getTemplatePages(req, res) {
 }
 
 async function getHistory(req, res) {
-  let names;
-  if (isAdmin(req.user)) {
-    names = null;
-  } else {
-    const assigned = await listAssignedReportClients(db, req.user.id);
-    names = assigned.map((client) => client.name);
-    if (!names.length) return res.json({ success: true, reports: [] });
-  }
+  // Completed reports are retained for administrator review/download only.
+  // Employees keep access to their active draft workspace, not archive data.
+  if (!isAdmin(req.user)) return res.json({ success: true, reports: [] });
 
   let sql = `SELECT h.id, h.company_name, h.report_month, h.report_year,
                     h.file_name AS exact_filename, h.created_at,
@@ -244,13 +408,8 @@ async function getHistory(req, res) {
              FROM client_full_report_history h
              LEFT JOIN clients c
                ON LOWER(TRIM(c.company_name)) = LOWER(TRIM(h.company_name))`;
-  const params = [];
-  if (names) {
-    sql += ' WHERE h.company_name IN (?)';
-    params.push(names);
-  }
   sql += ' ORDER BY h.created_at DESC LIMIT 300';
-  const [reports] = await db.query(sql, params);
+  const [reports] = await db.query(sql);
   return res.json({ success: true, reports });
 }
 
@@ -299,16 +458,20 @@ async function getClientWorkspace(req, res) {
      ORDER BY created_at DESC`,
     draftParams,
   );
-  const [history] = await db.query(
-    `SELECT id, file_name, file_format, created_at
-     FROM client_full_report_history
-     WHERE company_name = ? AND report_year = ? AND report_month = ?
-     ORDER BY created_at DESC`,
-    [client.company_name, Number(month[1]), Number(month[2])],
-  );
+  const [history] = isAdmin(req.user)
+    ? await db.query(
+      `SELECT id, file_name, file_format, created_at
+       FROM client_full_report_history
+       WHERE company_name = ? AND report_year = ? AND report_month = ?
+       ORDER BY created_at DESC`,
+      [client.company_name, Number(month[1]), Number(month[2])],
+    )
+    : [[]];
 
   const reportRows = [
-    ...submissions.map((submission) => {
+    ...submissions
+      .filter((submission) => isAdmin(req.user) || submission.status !== 'approved')
+      .map((submission) => {
       let payload = {};
       try {
         const content = Buffer.isBuffer(submission.payload)
@@ -328,7 +491,7 @@ async function getClientWorkspace(req, res) {
           : [],
         status: String(submission.status || 'pending').toLowerCase(),
       };
-    }),
+      }),
     ...drafts.filter((draft) => !submissions.some((submission) =>
       Number(submission.draft_id) === Number(draft.id))).map((draft) => ({
       id: Number(draft.id),
@@ -470,12 +633,38 @@ async function listClientDrafts(req, res) {
     [clientName, ...(clientId > 0 ? [clientId] : []),
       ...(month ? [`${month}-01`] : [])],
   );
+  const assetSummaryByDraft = new Map();
+  if (drafts.length) {
+    const ids = drafts.map((draft) => Number(draft.id));
+    const [assets] = await db.query(
+      `SELECT draft_id, provider_name, report_slot, source_type, COUNT(*) AS image_count
+       FROM report_workflow_screenshots
+       WHERE draft_id IN (${ids.map(() => '?').join(',')})
+       GROUP BY draft_id, provider_name, report_slot, source_type`,
+      ids,
+    );
+    for (const asset of assets) {
+      const draftId = Number(asset.draft_id);
+      const rows = assetSummaryByDraft.get(draftId) || [];
+      rows.push({
+        provider: asset.provider_name || 'NEEDS_PROVIDER',
+        slot: asset.report_slot || null,
+        sourceType: asset.source_type || 'upload',
+        count: Number(asset.image_count) || 0,
+      });
+      assetSummaryByDraft.set(draftId, rows);
+    }
+  }
   return res.json({
     success: true,
     drafts: drafts.map((draft) => {
       let providers = [];
       let providerProgress = [];
       let workflowState = {};
+      const assets = assetSummaryByDraft.get(Number(draft.id)) || [];
+      const canonicalProvider = (provider) => String(provider || '')
+        .toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+        .replace(/_DASHBOARD$/, '');
       try {
         const data = JSON.parse(draft.report_data?.toString('utf8') || '{}');
         if (data.workflowState && typeof data.workflowState === 'object') {
@@ -494,16 +683,23 @@ async function listClientDrafts(req, res) {
           ...screenshots.map((entry) => entry?.provider),
           ...snapshots.map((entry) => entry?.provider),
         ].filter(Boolean))];
-        if (!providerProgress.length) {
-          providerProgress = providers.map((provider) => {
-            const uploaded = screenshots.some((item) => item?.provider === provider);
+        const imageCountFor = (provider) => assets
+          .filter((asset) => canonicalProvider(asset.provider) === canonicalProvider(provider))
+          .reduce((total, asset) => total + Number(asset.count || 0), 0);
+        const actualProviders = assets
+          .filter((asset) => canonicalProvider(asset.provider) !== 'CREATIVE_SHOWCASE')
+          .map((asset) => canonicalProvider(asset.provider));
+        providers = [...new Set([...providers, ...actualProviders])];
+        // The Draft Reports card must report real saved images rather than a
+        // selected platform or a value that happens to exist in the form.
+        providerProgress = providers.map((provider) => {
+            const uploaded = imageCountFor(provider) > 0;
             const hasValues = snapshots.some((item) => item?.provider === provider);
             return {
               provider,
               status: uploaded && hasValues ? 'reviewed' : uploaded ? 'uploaded' : hasValues ? 'values entered' : 'selected',
             };
           });
-        }
       } catch (_) {}
       return {
         ...draft,
@@ -513,6 +709,13 @@ async function listClientDrafts(req, res) {
         report_data: undefined,
         providers,
         providerProgress,
+        assetSummary: assets,
+        dashboardImageCount: assets
+          .filter((asset) => canonicalProvider(asset.provider) !== 'CREATIVE_SHOWCASE')
+          .reduce((total, asset) => total + Number(asset.count || 0), 0),
+        posterImageCount: assets
+          .filter((asset) => canonicalProvider(asset.provider) === 'CREATIVE_SHOWCASE')
+          .reduce((total, asset) => total + Number(asset.count || 0), 0),
         workflowState,
       };
     }),
@@ -541,10 +744,9 @@ async function deleteClientDraft(req, res) {
     await connection.query('DELETE FROM report_workflow_drafts WHERE id = ?', [draft.id]);
     await connection.commit();
   } catch (error) {
-    await connection.rollback();
-    throw error;
+    throw await rollbackPreservingError(connection, error, 'Report draft delete');
   } finally {
-    connection.release();
+    releaseConnection(connection);
   }
   return res.json({ success: true });
 }
@@ -553,7 +755,7 @@ async function listScreenshots(req, res) {
   await requireDraft(req, req.params.draftId, { readOnly: true });
   const [screenshots] = await db.query(
     `SELECT id, original_filename, mime_type, provider_name,
-            provider_confidence, template_page_id, ocr_status, ocr_error, created_at
+            provider_confidence, template_page_id, report_slot, image_metadata, ocr_status, ocr_error, created_at
      FROM report_workflow_screenshots
      WHERE draft_id = ? ORDER BY created_at, id`,
     [req.params.draftId],
@@ -656,6 +858,45 @@ async function uploadScreenshots(req, res) {
     ));
   }
   return res.status(201).json({ success: true, screenshots });
+}
+
+// Used by the report editor itself. Unlike the legacy JSON autosave, each
+// image is committed to its own record before the UI reports it as uploaded.
+async function uploadDraftAsset(req, res) {
+  const draft = await requireDraft(req, req.params.draftId);
+  const file = req.file;
+  if (!file || !validImageFile(file)) {
+    throw httpError(400, 'Choose a valid PNG, JPEG, or WebP report image.');
+  }
+  const provider = String(req.body?.provider || '').trim().slice(0, 100);
+  const slot = String(req.body?.slot || '').trim().slice(0, 100) || null;
+  const creativeProvider = String(req.body?.creativeProvider || '').trim().slice(0, 100) || null;
+  const mimeType = /^image\/(png|jpeg|webp)$/i.test(String(req.body?.mimeType || ''))
+    ? String(req.body.mimeType).toLowerCase()
+    : file.mimetype;
+  if (!provider) throw httpError(400, 'Choose a provider for this report image.');
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const id = await appendStoredDraftImage(connection, draft.id, {
+      bytes: file.buffer,
+      provider,
+      slot,
+      creativeProvider,
+      filename: String(file.originalname || 'report_image').slice(0, 500),
+      mimeType,
+    });
+    await connection.query(
+      'UPDATE report_workflow_drafts SET updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [draft.id],
+    );
+    await connection.commit();
+    return res.status(201).json({ success: true, id });
+  } catch (error) {
+    throw await rollbackPreservingError(connection, error, 'Draft asset upload');
+  } finally {
+    releaseConnection(connection);
+  }
 }
 
 async function replaceScreenshot(req, res) {
@@ -909,10 +1150,9 @@ async function replaceDraftFields(req, res) {
     }
     await connection.commit();
   } catch (error) {
-    await connection.rollback();
-    throw error;
+    throw await rollbackPreservingError(connection, error, 'Report field save');
   } finally {
-    connection.release();
+    releaseConnection(connection);
   }
   return res.json({ success: true, fieldCount: normalized.length });
 }
@@ -939,7 +1179,7 @@ async function buildDraftPayload(draft) {
     if (Number(payload.templateId) !== Number(draft.template_id)) {
       throw httpError(409, 'The saved report draft template no longer matches.');
     }
-    return payload;
+    return hydrateStoredDraftImages(db, draft.id, payload);
   }
 
   const [screenshots] = await db.query(
@@ -1063,6 +1303,9 @@ async function exportDraft(req, res) {
   const delegated = Object.create(req);
   delegated.body = { ...await readyDraftPayload(draft), draftId: Number(draft.id) };
   delegated.params = { ...req.params, format: req.params.format };
+  // This route has already verified that the caller can read this one draft.
+  // It deliberately permits an editable working PPTX before admin approval.
+  delegated.editableDraftExport = true;
   return downloadFullReportPpt(delegated, res);
 }
 
@@ -1090,4 +1333,5 @@ module.exports = {
   updateField,
   updateScreenshot,
   uploadScreenshots,
+  uploadDraftAsset,
 };

@@ -9,6 +9,7 @@ const { promisify } = require('node:util');
 const { pathToFileURL } = require('node:url');
 const JSZip = require('jszip');
 const { buildDocxFromImages } = require('./fullReportWord.service');
+const { chromeLaunchOptions } = require('../lib/browserRuntime');
 
 const execFileAsync = promisify(execFile);
 const MAX_TEMPLATE_BYTES = 10 * 1024 * 1024;
@@ -791,11 +792,85 @@ function visitSlideElements(xml, slide, visit) {
   });
 }
 
-function editSlideElements(xml, slide, edits) {
-  if (!edits || typeof edits !== 'object') return xml;
-  return visitSlideElements(xml, slide, (element, key) => (
-    typeof edits[key] === 'string' ? setPowerPointTextForEdit(element, edits[key].slice(0, 4000)) : element
-  ));
+function applyMetricCardLayouts(xml, slide, layout, slideWidth, slideHeight) {
+  if (!layout || typeof layout !== 'object' || slideWidth <= 0 || slideHeight <= 0) return xml;
+  const cards = [...xml.matchAll(/<p:sp\b[\s\S]*?<\/p:sp>/g)].map(([shape]) => {
+    const id = shape.match(/<p:cNvPr\b[^>]*\bid="(\d+)"/)?.[1];
+    const name = shape.match(/<p:cNvPr\b[^>]*\bname="([^"]*)"/)?.[1] || '';
+    const bounds = elementBounds(shape);
+    const key = id ? `${slide}:${id}` : null;
+    return /^card\b/i.test(name) && bounds && key && layout[key]
+      ? { key, bounds, placement: layout[key] }
+      : null;
+  }).filter(Boolean);
+  for (const card of cards) {
+    const placement = card.placement;
+    const source = card.bounds;
+    const matchesCard = (bounds) => bounds && bounds.x >= source.x - 120000
+      && bounds.x < source.x + source.w + 120000
+      && bounds.y >= source.y - 120000
+      && bounds.y < source.y + source.h + 120000;
+    if (placement.hidden === 1) {
+      xml = xml.replace(/<p:sp\b[\s\S]*?<\/p:sp>/g, (shape) =>
+        matchesCard(elementBounds(shape)) ? '' : shape);
+      continue;
+    }
+    if (!Number.isFinite(placement.x) || !Number.isFinite(placement.y)) continue;
+    const targetWidth = Number.isFinite(placement.w)
+      ? Math.round(Math.min(slideWidth, Math.max(Math.round(slideWidth * 0.04), placement.w * slideWidth)))
+      : source.w;
+    const targetHeight = Number.isFinite(placement.h)
+      ? Math.round(Math.min(slideHeight, Math.max(Math.round(slideHeight * 0.04), placement.h * slideHeight)))
+      : source.h;
+    const targetX = Math.round(Math.min(Math.max(0, slideWidth - targetWidth), Math.max(0, placement.x * slideWidth)));
+    const targetY = Math.round(Math.min(Math.max(0, slideHeight - targetHeight), Math.max(0, placement.y * slideHeight)));
+    xml = xml.replace(/<p:sp\b[\s\S]*?<\/p:sp>/g, (shape) => {
+      const bounds = elementBounds(shape);
+      if (!matchesCard(bounds)) return shape;
+      const x = Math.round(targetX + ((bounds.x - source.x) / source.w) * targetWidth);
+      const y = Math.round(targetY + ((bounds.y - source.y) / source.h) * targetHeight);
+      const width = Math.max(1, Math.round((bounds.w / source.w) * targetWidth));
+      const height = Math.max(1, Math.round((bounds.h / source.h) * targetHeight));
+      return shape
+        .replace(/<a:off x="-?\d+" y="-?\d+"/, `<a:off x="${x}" y="${y}"`)
+        .replace(/<a:ext cx="\d+" cy="\d+"/, `<a:ext cx="${width}" cy="${height}"`);
+    });
+  }
+  return xml;
+}
+
+function editSlideElements(xml, slide, edits, layout, slideWidth, slideHeight) {
+  const textEdits = edits && typeof edits === 'object' ? edits : {};
+  const positions = layout && typeof layout === 'object' ? layout : {};
+  return visitSlideElements(xml, slide, (element, key, bounds, tableCell) => {
+    const placement = positions[key];
+    const isMetricCard = /<p:cNvPr\b[^>]*\bname="Card\b/i.test(element);
+    if (placement?.hidden === 1 && !isMetricCard) return '';
+    let result = typeof textEdits[key] === 'string'
+      ? setPowerPointTextForEdit(element, textEdits[key].slice(0, 4000))
+      : element;
+    // Table cells share one table transform; only standalone template cards
+    // and text/image shapes can be safely repositioned as independent items.
+    if (!tableCell && !isMetricCard && placement && Number.isFinite(placement.x) && Number.isFinite(placement.y)
+      && slideWidth > 0 && slideHeight > 0) {
+      // Width and height are stored as slide-relative values so an employee
+      // can resize a card in the editor without affecting the shared master
+      // template. Table cells deliberately keep their fixed grid geometry.
+      const width = Number.isFinite(placement.w)
+        ? Math.round(Math.min(slideWidth, Math.max(Math.round(slideWidth * 0.04), placement.w * slideWidth)))
+        : bounds.w;
+      const height = Number.isFinite(placement.h)
+        ? Math.round(Math.min(slideHeight, Math.max(Math.round(slideHeight * 0.04), placement.h * slideHeight)))
+        : bounds.h;
+      const maxX = Math.max(0, 1 - (width / slideWidth));
+      const maxY = Math.max(0, 1 - (height / slideHeight));
+      const x = Math.round(Math.min(maxX, Math.max(0, placement.x)) * slideWidth);
+      const y = Math.round(Math.min(maxY, Math.max(0, placement.y)) * slideHeight);
+      result = result.replace(/<a:off x="-?\d+" y="-?\d+"/, `<a:off x="${x}" y="${y}"`);
+      result = result.replace(/<a:ext cx="\d+" cy="\d+"/, `<a:ext cx="${width}" cy="${height}"`);
+    }
+    return result;
+  });
 }
 
 function editableFieldBinding(xml, key, bounds, allShapes = [], element = '', tableCell = null) {
@@ -1010,6 +1085,23 @@ async function describeEditableSlides(bytes, sourceBytes = bytes) {
     const slide = slidePath.match(/slide(\d+)\.xml$/)?.[1];
     const elements = [];
     const shapes = [...xml.matchAll(/<p:sp\b[\s\S]*?<\/p:sp>/g)].map(([shape]) => shape);
+    // A metric card can consist of several PowerPoint shapes (background,
+    // label, number and decorative circles). Expose its primary `Card ...`
+    // shape as one editor object so the UI never drags only a text layer.
+    const metricCards = shapes.map((shape) => {
+      const id = shape.match(/<p:cNvPr\b[^>]*\bid="(\d+)"/)?.[1];
+      const name = shape.match(/<p:cNvPr\b[^>]*\bname="([^"]*)"/)?.[1] || '';
+      const bounds = elementBounds(shape);
+      if (!id || !bounds || !/^card\b/i.test(name)) return null;
+      return {
+        key: `${slide}:${id}`,
+        title: name.replace(/^card\s*/i, '') || 'Metric card',
+        x: bounds.x / width,
+        y: bounds.y / height,
+        w: bounds.w / width,
+        h: bounds.h / height,
+      };
+    }).filter(Boolean);
     const sourceShapes = new Map([...sourceXml.matchAll(/<p:sp\b[\s\S]*?<\/p:sp>/g)]
       .map(([shape]) => [shape.match(/<p:cNvPr\b[^>]*\bid="(\d+)"/)?.[1], shape]));
     visitSlideElements(xml, slide, (element, key, bounds, tableCell) => {
@@ -1035,7 +1127,7 @@ async function describeEditableSlides(bytes, sourceBytes = bytes) {
           w: bounds.w / width, h: bounds.h / height });
       }
     }
-    return { elements, title: slideTitle(xml) };
+    return { sourceSlideId: slide, elements, metricCards, title: slideTitle(xml) };
   }));
 }
 function applyReportTableData(xml, fields, activeProviders) {
@@ -1434,10 +1526,7 @@ async function normalizeScreenshot(image) {
   }
 
   const puppeteer = require('puppeteer');
-  const browser = await puppeteer.launch({
-    headless: 'new',
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
-  });
+  const browser = await puppeteer.launch(chromeLaunchOptions());
   try {
     const page = await browser.newPage();
     const svgLogo = mimeType === 'image/svg+xml';
@@ -1534,6 +1623,13 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
     zip.file(contentTypesPath).async('string'),
   ]);
   const fields = reportFields(payload);
+  // The report editor stores original PPTX slide file numbers. They remove a
+  // page only from this generated draft, never from the shared master template.
+  const deletedSlideIds = new Set(
+    (Array.isArray(payload.deletedSlideIds) ? payload.deletedSlideIds : [])
+      .map((id) => String(id).trim())
+      .filter((id) => /^[1-9]\d*$/.test(id)),
+  );
   const extraFields = payload.templateFields || payload.template_fields || {};
   if (extraFields && typeof extraFields === 'object' && !Array.isArray(extraFields)) {
     for (const [key, value] of Object.entries(extraFields)) {
@@ -1731,7 +1827,8 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
       && !Object.keys(CARD_METRIC_KEYS[provider]).some((label) => cardData(fields, provider, label));
     const creativeData = [...fields].some(([key, value]) => key.startsWith('creatives_published_') && value.trim());
     const sharedSlide = isSharedReportSlide(xml);
-    if ((!title && !slideScreenshotProviders.length && !hasFilledTemplateField)
+    if (deletedSlideIds.has(String(slideNumber))
+        || (!title && !slideScreenshotProviders.length && !hasFilledTemplateField)
         || (provider != null && !hasActiveProvider)
         || (hasEmptyMetricCards && !hasFilledTemplateField)
         || (/creatives published/i.test(title) && !creativeData && !hasFilledTemplateField)
@@ -1814,7 +1911,21 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
     xml = xmlTextTokenReplacement(xml, fields);
     xml = normalizeProviderDashboardHeading(xml, provider);
     if (provider) xml = await standardizeProviderLogo(xml, provider, slideNumber);
-    zip.file(slide.slidePath, editSlideElements(xml, slideNumber, payload.powerPointEdits));
+    const cardLayoutApplied = applyMetricCardLayouts(
+      xml,
+      slideNumber,
+      payload.powerPointLayout,
+      slideWidth,
+      slideHeight,
+    );
+    zip.file(slide.slidePath, editSlideElements(
+      cardLayoutApplied,
+      slideNumber,
+      payload.powerPointEdits,
+      payload.powerPointLayout,
+      slideWidth,
+      slideHeight,
+    ));
   }
   // Drop the removed provider slides from the presentation's slide list. Only
   // the <p:sldId> reference is removed; the orphaned slide part is harmless and
@@ -1855,6 +1966,9 @@ async function fillPowerPointTemplate(templateBytes, payload = {}) {
     const relationshipType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
     for (const { image, title } of fallbackImages) {
       const name = 'slide' + (++number) + '.xml';
+      // Image-only pages created for an upload have stable file numbers as
+      // well, so their individual deletion also survives autosave/export.
+      if (deletedSlideIds.has(String(number))) continue;
       const relation = imageRelationshipId(finalPresentationRels);
       finalPresentationRels = finalPresentationRels.replace('</Relationships>',
         '<Relationship Id="' + relation + '" Type="' + relationshipType
@@ -1975,7 +2089,9 @@ function officeConverterPath() {
 // on a developer's PATH may not be available to the running API process.
 function pdfRendererPath() {
   const configured = String(process.env.REPORT_PDF_RENDERER_PATH || '').trim();
-  if (configured) return configured;
+  // An older local install can leave a stale, versioned path in .env. Ignore
+  // it when it no longer exists and continue to the working PATH/defaults.
+  if (configured && fsSync.existsSync(configured)) return configured;
   const executable = process.platform === 'win32' ? 'pdftoppm.exe' : 'pdftoppm';
   const pathEntries = String(process.env.PATH || '')
     .split(path.delimiter)
@@ -1986,7 +2102,20 @@ function pdfRendererPath() {
     .find((candidate) => fsSync.existsSync(candidate));
   if (pathCandidate) return pathCandidate;
   if (process.platform !== 'win32') return executable;
+  // A project-local Poppler copy keeps local development independent of a
+  // machine-wide PATH install. The archive names its directory by the
+  // Poppler version, so discover it rather than hard-coding one release.
+  const bundledRoot = path.resolve(__dirname, '../tools');
+  let bundledCandidates = [];
+  try {
+    bundledCandidates = fsSync.readdirSync(bundledRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^poppler-/i.test(entry.name))
+      .map((entry) => path.join(bundledRoot, entry.name, 'Library', 'bin', executable));
+  } catch (_) {
+    // No bundled tool is normal for deployed servers that use PATH instead.
+  }
   const candidates = [
+    ...bundledCandidates,
     'C:\\Program Files\\poppler\\Library\\bin\\pdftoppm.exe',
     'C:\\Program Files\\poppler\\bin\\pdftoppm.exe',
     'C:\\Program Files (x86)\\poppler\\Library\\bin\\pdftoppm.exe',

@@ -38,6 +38,7 @@ test('report workflow schema initializes draft, screenshot, and field storage', 
   ]) {
     assert.ok(statements.some((sql) => sql.includes(`CREATE TABLE IF NOT EXISTS ${table}`)));
   }
+  assert.ok(statements.some((sql) => sql.includes('data_version')));
 });
 
 test('OCR provider detection identifies Analytics and Search Console dashboards', () => {
@@ -165,5 +166,6 @@ test('assigned-client access recognizes names in multi-person Task Manager assig
   assert.equal(await canAccessReportClient(db, { id: 8 }, 'Example Client'), true);
   assert.equal(await canAccessReportClient(db, { id: 8 }, 'Other Client'), false);
   assert.equal(await canEditReportPlatforms(db, { id: 8 }, 'Example Client', new Set(['GOOGLE_ADS'])), true);
-  assert.equal(await canEditReportPlatforms(db, { id: 8 }, 'Example Client', new Set(['INSTAGRAM'])), false);
+  assert.equal(await canEditReportPlatforms(db, { id: 8 }, 'Example Client', new Set(['INSTAGRAM'])), true);
+  assert.equal(await canEditReportPlatforms(db, { id: 8 }, 'Other Client', new Set(['GOOGLE_ADS'])), false);
 });

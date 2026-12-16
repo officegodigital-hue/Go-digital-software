@@ -4,7 +4,6 @@ const {
   loadEmployeeRoles,
   loadRoleApplicationAccess,
 } = require('./employeeRoles');
-const { reportPlatforms } = require('./reportPlatforms');
 
 function isAdmin(user) {
   return String(user?.userType || '').toLowerCase() === 'admin'
@@ -275,14 +274,11 @@ async function canAccessReportClient(db, user, companyName) {
 
 async function canEditReportPlatforms(db, user, companyName, platforms) {
   if (isAdmin(user) || !platforms.size) return true;
-  const companyKey = companyName.trim().toLowerCase();
-  const clients = await listAssignedReportClients(db, user.id);
-  const client = clients.find((item) => item.name.trim().toLowerCase() === companyKey);
-  const isHandler = (client?.assignedTasks || []).some((task) => task.canEdit);
-  if (!isHandler) return false;
-  const allowed = new Set((client?.assignedTasks || []).filter((task) => task.canEdit)
-    .flatMap((task) => [...reportPlatforms(task.task)]));
-  return [...platforms].every((provider) => allowed.has(provider));
+  // Reports are a single shared monthly draft per client. Once Task Manager
+  // assigns a Page Handler or Ads Handler to that client, both can complete
+  // the same draft and can never be blocked merely because a slide belongs to
+  // the other handler's platform. Client membership still remains mandatory.
+  return canAccessReportClient(db, user, companyName);
 }
 
 module.exports = {

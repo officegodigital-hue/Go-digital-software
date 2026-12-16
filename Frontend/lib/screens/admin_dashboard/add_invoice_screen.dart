@@ -787,6 +787,27 @@ void _selectClient(Map<String, dynamic> client) {
   _hideClientOverlay();
 }
 
+  String _invoicePdfFileName() {
+    final rawClientName = clientNameController.text.trim();
+    final clientName = rawClientName.isEmpty
+        ? 'client'
+        : rawClientName
+            .replaceAll(RegExp(r'[\\/:*?"<>|]+'), ' ')
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim()
+            .toLowerCase();
+
+    DateTime documentDate;
+    try {
+      documentDate = DateFormat('dd/MM/yyyy').parseStrict(dateController.text);
+    } catch (_) {
+      documentDate = DateTime.tryParse(dateController.text) ?? DateTime.now();
+    }
+
+    final monthYear = DateFormat('MMM yyyy').format(documentDate).toLowerCase();
+    return '$clientName - invoice - $monthYear.pdf';
+  }
+
    Future<void> _printInvoice(double subtotal, double discount, double tax, double total, double paid, double balance) async {
     try {
       final logoImage = pw.MemoryImage(
@@ -1622,7 +1643,7 @@ void _selectClient(Map<String, dynamic> client) {
       );
       await Printing.layoutPdf(
         onLayout: (PdfPageFormat format) async => pdf.save(),
-        name: 'Invoice_${invoiceNoController.text}',
+        name: _invoicePdfFileName(),
         format: PdfPageFormat.a4,
       );
     } catch (e) {

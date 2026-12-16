@@ -66,7 +66,8 @@ class ReportHomeRoute extends StatelessWidget {
 
         final user = auth.user ?? const <String, dynamic>{};
         final userType = auth.userType?.toLowerCase().trim() ?? '';
-        final isMainAdmin = user['is_main_admin'] == true ||
+        final isMainAdmin =
+            user['is_main_admin'] == true ||
             user['is_main_admin'] == 1 ||
             user['is_main_admin']?.toString() == '1' ||
             user['isMainAdmin'] == true;
@@ -76,10 +77,10 @@ class ReportHomeRoute extends StatelessWidget {
             : null;
         final accessType = reportAccess is Map
             ? (reportAccess['access_type'] ?? reportAccess['accessType'])
-                    ?.toString()
-                    .toLowerCase()
-                    .trim() ??
-                'none'
+                      ?.toString()
+                      .toLowerCase()
+                      .trim() ??
+                  'none'
             : 'none';
         final isAdmin =
             userType == 'admin' || isMainAdmin || accessType == 'admin';
@@ -92,7 +93,8 @@ class ReportHomeRoute extends StatelessWidget {
 
         return ReportHomeScreen(
           isAdmin: isAdmin,
-          canReview: isAdmin &&
+          canReview:
+              isAdmin &&
               (userType == 'admin' || isMainAdmin || accessType == 'admin'),
           initialSection: section,
         );
@@ -101,21 +103,21 @@ class ReportHomeRoute extends StatelessWidget {
   }
 
   Widget _reportAccessDenied() => const Scaffold(
-        body: Center(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Text(
-              'You do not have access to Reports.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: _navy,
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+    body: Center(
+      child: Padding(
+        padding: EdgeInsets.all(24),
+        child: Text(
+          'You do not have access to Reports.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: _navy,
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
           ),
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class ReportHomeScreen extends StatefulWidget {
@@ -165,12 +167,12 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
   bool get _canManage => widget.isAdmin || widget.canReview;
 
   _Section _sectionFromName(String name) => switch (name) {
-        'clients' || 'assigned-clients' => _Section.clients,
-        'reports' || 'client-workspace' => _Section.reports,
-        'approvals' => _Section.approvals,
-        'notifications' => _Section.notifications,
-        _ => _Section.dashboard,
-      };
+    'clients' || 'assigned-clients' => _Section.clients,
+    'reports' || 'client-workspace' => _Section.reports,
+    'approvals' => _Section.approvals,
+    'notifications' => _Section.notifications,
+    _ => _Section.dashboard,
+  };
 
   @override
   void initState() {
@@ -199,8 +201,10 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
 
   void _goSection(_Section s) {
     if (_section == s) return;
-    Navigator.of(context, rootNavigator: true)
-        .pushReplacementNamed(reportRouteName(s.name));
+    Navigator.of(
+      context,
+      rootNavigator: true,
+    ).pushReplacementNamed(reportRouteName(s.name));
   }
 
   Future<List<Map<String, dynamic>>> _fetch(String path, String key) async {
@@ -234,12 +238,15 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
       });
     }
     try {
-      // Assigned clients drive the employee view; saved clients give report
-      // counts + history. The admin view falls back to saved clients.
+      // Assigned clients are the complete employee workspace. Do not call the
+      // administrator-only client-history endpoint for Page/Ads handlers: a
+      // 403 there used to hide every client that Task Manager assigned them.
       final assigned = widget.isAdmin
           ? <Map<String, dynamic>>[]
           : await _fetch('/report-export/assigned-clients', 'clients');
-      final saved = await _fetch('/report-export/clients', 'clients');
+      final saved = widget.isAdmin
+          ? await _fetch('/report-export/clients', 'clients')
+          : <Map<String, dynamic>>[];
       // Submissions drive the "completed this month" / "pending follow-ups"
       // counts from real approval status.
       final subs = await _fetch('/report-export/submissions', 'submissions');
@@ -274,7 +281,10 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
 
   // Latest submission status for [name] in the selected month: 'approved',
   // 'rejected' or 'pending'; null when nothing has been passed to admin yet.
-  String? _statusFor(String name, {Iterable<ReportProvider> requiredPlatforms = const []}) {
+  String? _statusFor(
+    String name, {
+    Iterable<ReportProvider> requiredPlatforms = const [],
+  }) {
     Map<String, dynamic>? latest;
     final coverage = <String, String>{};
     for (final s in _subs) {
@@ -294,7 +304,9 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
       if (latest == null) {
         latest = s;
       } else {
-        final a = DateTime.tryParse('${s['created_at']}'.replaceFirst(' ', 'T'));
+        final a = DateTime.tryParse(
+          '${s['created_at']}'.replaceFirst(' ', 'T'),
+        );
         final b = DateTime.tryParse(
           '${latest['created_at']}'.replaceFirst(' ', 'T'),
         );
@@ -302,7 +314,9 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
       }
     }
     if (requiredPlatforms.isNotEmpty && coverage.isNotEmpty) {
-      final states = requiredPlatforms.map((provider) => coverage[provider.key]).toSet();
+      final states = requiredPlatforms
+          .map((provider) => coverage[provider.key])
+          .toSet();
       if (states.contains('rejected')) return 'rejected';
       if (states.contains(null)) return null;
       return states.contains('pending') ? 'pending' : 'approved';
@@ -316,7 +330,9 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
     if (tasks is List) {
       for (final task in tasks.whereType<Map>()) {
         final due = DateTime.tryParse('${task['deadline'] ?? ''}');
-        if (due != null && due.month == _month.month && due.year == _month.year) {
+        if (due != null &&
+            due.month == _month.month &&
+            due.year == _month.year) {
           deadlines.add(due);
         }
       }
@@ -327,12 +343,15 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
   }
 
   String? _deadlineStatus(DateTime? deadline, String? submissionStatus) {
-    if (submissionStatus != null && submissionStatus.isNotEmpty) return submissionStatus;
+    if (submissionStatus != null && submissionStatus.isNotEmpty)
+      return submissionStatus;
     if (deadline == null) return null;
     final today = DateTime.now();
-    final days = DateTime(deadline.year, deadline.month, deadline.day)
-        .difference(DateTime(today.year, today.month, today.day))
-        .inDays;
+    final days = DateTime(
+      deadline.year,
+      deadline.month,
+      deadline.day,
+    ).difference(DateTime(today.year, today.month, today.day)).inDays;
     if (days < 0) return 'overdue';
     if (days == 0) return 'due_today';
     if (days <= 5) return 'due_soon';
@@ -364,7 +383,8 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
         final taskRows = tasks is List ? tasks.whereType<Map>() : const <Map>[];
         final reportTasks = taskRows.where((task) {
           final due = DateTime.tryParse('${task['deadline'] ?? ''}');
-          return due == null || (due.month == _month.month && due.year == _month.year);
+          return due == null ||
+              (due.month == _month.month && due.year == _month.year);
         });
         final deadline = _deadlineFor(c);
         rows.add(
@@ -383,8 +403,13 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
                       .toList()
                 : const [],
             reports: _reportsFor(name),
-            status: _deadlineStatus(deadline, _statusFor(name,
-              requiredPlatforms: providersFromTaskNames(reportTasks))),
+            status: _deadlineStatus(
+              deadline,
+              _statusFor(
+                name,
+                requiredPlatforms: providersFromTaskNames(reportTasks),
+              ),
+            ),
             deadline: deadline,
             raw: c,
           ),
@@ -397,13 +422,19 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
   // Companies that have a submission with one of [statuses] in the selected
   // month/year — the real source for completed / pending counts.
   Set<String> _companiesWithStatus(Set<String> statuses) {
-    return _rows.where((row) => statuses.contains(row.status))
-        .map((row) => row.name.toLowerCase()).toSet();
+    return _rows
+        .where((row) => statuses.contains(row.status))
+        .map((row) => row.name.toLowerCase())
+        .toSet();
   }
 
   int get _completedThisMonth => _companiesWithStatus({'approved'}).length;
-  int get _pendingFollowups =>
-      _companiesWithStatus({'rejected', 'due_today', 'due_soon', 'overdue'}).length;
+  int get _pendingFollowups => _companiesWithStatus({
+    'rejected',
+    'due_today',
+    'due_soon',
+    'overdue',
+  }).length;
 
   List<_ClientRow> get _filtered {
     final q = _search.text.trim().toLowerCase();
@@ -414,7 +445,12 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
         list = list.where((r) => done.contains(r.name.toLowerCase())).toList();
         break;
       case 3: // pending follow-ups (pending/rejected submission)
-        final todo = _companiesWithStatus({'rejected', 'due_today', 'due_soon', 'overdue'});
+        final todo = _companiesWithStatus({
+          'rejected',
+          'due_today',
+          'due_soon',
+          'overdue',
+        });
         list = list.where((r) => todo.contains(r.name.toLowerCase())).toList();
         break;
     }
@@ -463,8 +499,11 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
         builder: (context) => SimpleDialog(
           title: const Text('Choose an assigned client'),
           children: [
-            if (rows.isEmpty) const Padding(
-              padding: EdgeInsets.all(20), child: Text('No assigned clients.')),
+            if (rows.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('No assigned clients.'),
+              ),
             for (final row in rows)
               SimpleDialogOption(
                 onPressed: () => Navigator.of(context).pop(row),
@@ -523,7 +562,9 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
             foregroundColor: const Color(0xFF0757D5),
             side: const BorderSide(color: Color(0xFFD6E5FB)),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
           ),
         ),
         const SizedBox(width: 8),
@@ -594,8 +635,13 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
       case _Section.reports:
         return SingleChildScrollView(
           padding: const EdgeInsets.all(24),
-          child: _loading ? const Center(child: CircularProgressIndicator())
-              : _error != null ? OutlinedButton(onPressed: _load, child: const Text('Retry loading reports'))
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+              ? OutlinedButton(
+                  onPressed: _load,
+                  child: const Text('Retry loading reports'),
+                )
               : ReportActivity(rows: _subs, search: _search.text),
         );
     }
@@ -604,53 +650,66 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
   Widget _dashboard() {
     final showClientsOnly =
         _section == _Section.clients || _section == _Section.reports;
-    final warnings = _rows.where((row) =>
-        const {'due_soon', 'due_today', 'overdue', 'rejected'}.contains(row.status)).toList();
+    final warnings = _rows
+        .where(
+          (row) => const {
+            'due_soon',
+            'due_today',
+            'overdue',
+            'rejected',
+          }.contains(row.status),
+        )
+        .toList();
     return ReportWorkspace(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (!showClientsOnly) ...[
-            FadeSlideIn(child: _Welcome(month: _month, onNew: _newReport)),
-            const SizedBox(height: 20),
-            if (warnings.isNotEmpty) ...[
-              _ReportDeadlineAlert(rows: warnings),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (!showClientsOnly) ...[
+              FadeSlideIn(
+                child: _Welcome(month: _month, onNew: _newReport),
+              ),
               const SizedBox(height: 20),
+              if (warnings.isNotEmpty) ...[
+                _ReportDeadlineAlert(rows: warnings),
+                const SizedBox(height: 20),
+              ],
+              _MonthYearSelector(
+                value: _month,
+                onChanged: (v) => setState(() => _month = v),
+              ),
+              const SizedBox(height: 20),
+              FadeSlideIn(
+                delay: const Duration(milliseconds: 80),
+                child: _kpis(),
+              ),
+              const SizedBox(height: 24),
             ],
-            _MonthYearSelector(
-              value: _month,
-              onChanged: (v) => setState(() => _month = v),
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 140),
+              child: _ClientsPanel(
+                title: showClientsOnly
+                    ? (widget.isAdmin ? 'All Clients' : 'Assigned Clients')
+                    : _cardTitle,
+                rows: _filtered,
+                loading: _loading,
+                error: _error,
+                search: _search,
+                onSearch: (_) => setState(() {}),
+                onReset: () => setState(() {
+                  _search.clear();
+                  _activeCard = 1;
+                }),
+                onOpen: _openMonthly,
+                onNew: _newReport,
+              ),
             ),
-            const SizedBox(height: 20),
-            FadeSlideIn(delay: const Duration(milliseconds: 80), child: _kpis()),
-            const SizedBox(height: 24),
+            if (!showClientsOnly && !_loading && _error == null) ...[
+              const SizedBox(height: 20),
+              ReportActivity(rows: _subs, search: _search.text),
+            ],
           ],
-          FadeSlideIn(
-            delay: const Duration(milliseconds: 140),
-            child: _ClientsPanel(
-            title: showClientsOnly
-                ? (widget.isAdmin ? 'All Clients' : 'Assigned Clients')
-                : _cardTitle,
-            rows: _filtered,
-            loading: _loading,
-            error: _error,
-            search: _search,
-            onSearch: (_) => setState(() {}),
-            onReset: () => setState(() {
-              _search.clear();
-              _activeCard = 1;
-            }),
-            onOpen: _openMonthly,
-            onNew: _newReport,
-            ),
-          ),
-          if (!showClientsOnly && !_loading && _error == null) ...[
-            const SizedBox(height: 20),
-            ReportActivity(rows: _subs, search: _search.text),
-          ],
-        ],
         ),
       ),
     );
@@ -677,8 +736,8 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
           childAspectRatio: n == 5
               ? 1.65
               : n == 1
-                  ? 3
-                  : 2.05,
+              ? 3
+              : 2.05,
           children: [
             _Kpi(
               icon: Icons.groups_rounded,
@@ -700,7 +759,9 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
             ),
             _Kpi(
               icon: Icons.check_circle_rounded,
-              title: widget.isAdmin ? 'Clients with Reports' : 'Completed This Month',
+              title: widget.isAdmin
+                  ? 'Clients with Reports'
+                  : 'Completed This Month',
               value: widget.isAdmin ? withReports : _completedThisMonth,
               color: const Color(0xff14b96b),
               selected: _activeCard == 2,
@@ -730,7 +791,6 @@ class _ReportHomeScreenState extends State<ReportHomeScreen> {
       },
     );
   }
-
 }
 
 class _ClientRow {
@@ -771,24 +831,42 @@ class _ReportDeadlineAlert extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.notification_important_rounded, color: Color(0xffc87000)),
+          const Icon(
+            Icons.notification_important_rounded,
+            color: Color(0xffc87000),
+          ),
           const SizedBox(width: 12),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Reports that need attention',
-                style: TextStyle(color: Color(0xff7c4800), fontWeight: FontWeight.w800)),
-              const SizedBox(height: 8),
-              for (final row in rows)
-                Padding(padding: const EdgeInsets.only(bottom: 6), child: Wrap(
-                  spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(row.name),
-                    _statusChip(row.status),
-                    if (row.deadline != null)
-                      Text('Due ${row.deadline!.day} ${_monthName(row.deadline!.month)}'),
-                  ],
-                )),
-            ]),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Reports that need attention',
+                  style: TextStyle(
+                    color: Color(0xff7c4800),
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (final row in rows)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(row.name),
+                        _statusChip(row.status),
+                        if (row.deadline != null)
+                          Text(
+                            'Due ${row.deadline!.day} ${_monthName(row.deadline!.month)}',
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
         ],
       ),
@@ -810,7 +888,9 @@ class _Welcome extends StatelessWidget {
     padding: const EdgeInsets.all(24),
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(16),
-      gradient: const LinearGradient(colors: [Color(0xff143abd), Color(0xff176edc)]),
+      gradient: const LinearGradient(
+        colors: [Color(0xff143abd), Color(0xff176edc)],
+      ),
     ),
     child: Wrap(
       alignment: WrapAlignment.spaceBetween,
@@ -818,16 +898,30 @@ class _Welcome extends StatelessWidget {
       spacing: 24,
       runSpacing: 16,
       children: [
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Client Report Management', style: TextStyle(
-            color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 6),
-          Text('Client activity and deadlines · ${_monthName(month.month)} ${month.year}',
-            style: const TextStyle(color: Colors.white)),
-        ]),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Client Report Management',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 26,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Client activity and deadlines · ${_monthName(month.month)} ${month.year}',
+              style: const TextStyle(color: Colors.white),
+            ),
+          ],
+        ),
         FilledButton.icon(
           onPressed: onNew,
-          style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: _blue),
+          style: FilledButton.styleFrom(
+            backgroundColor: Colors.white,
+            foregroundColor: _blue,
+          ),
           icon: const Icon(Icons.add),
           label: const Text('New Report'),
         ),
@@ -915,11 +1009,7 @@ class _Kpi extends StatelessWidget {
                   ),
                 ],
               ),
-              child: Icon(
-                icon,
-                color: Colors.white,
-                size: compact ? 23 : 25,
-              ),
+              child: Icon(icon, color: Colors.white, size: compact ? 23 : 25),
             ),
             SizedBox(width: compact ? 11 : 14),
             Expanded(
@@ -1208,7 +1298,10 @@ class _ClientsPanel extends StatelessWidget {
                     onChanged: onSearch,
                     decoration: InputDecoration(
                       isDense: true,
-                      prefixIcon: const Icon(Icons.search_rounded, color: _blue),
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        color: _blue,
+                      ),
                       hintText: 'Search by client name...',
                       hintStyle: const TextStyle(
                         color: Color(0xff91a4c0),
@@ -1294,7 +1387,10 @@ class _ClientsPanel extends StatelessWidget {
                 itemCount: rows.length,
                 itemBuilder: (context, i) => FadeSlideIn(
                   delay: Duration(milliseconds: 40 * i),
-                  child: _ClientCard(row: rows[i], onTap: () => onOpen(rows[i])),
+                  child: _ClientCard(
+                    row: rows[i],
+                    onTap: () => onOpen(rows[i]),
+                  ),
                 ),
               );
             },
@@ -1338,26 +1434,14 @@ Widget _statusChip(String? status) {
       'Approved',
       Icons.check_circle_rounded,
     ),
-    'rejected' => (
-      const Color(0xffe5484d),
-      'Rejected',
-      Icons.cancel_rounded,
-    ),
-    'pending' => (
-      const Color(0xffffa014),
-      'Submitted',
-      Icons.schedule_rounded,
-    ),
+    'rejected' => (const Color(0xffe5484d), 'Rejected', Icons.cancel_rounded),
+    'pending' => (const Color(0xffffa014), 'Submitted', Icons.schedule_rounded),
     'due_soon' => (
       const Color(0xffd97706),
       'Due soon',
       Icons.notification_important_rounded,
     ),
-    'due_today' => (
-      const Color(0xffe05b18),
-      'Due today',
-      Icons.today_rounded,
-    ),
+    'due_today' => (const Color(0xffe05b18), 'Due today', Icons.today_rounded),
     'overdue' => (
       const Color(0xffe5484d),
       'Overdue',
@@ -1609,10 +1693,12 @@ class _ClientCard extends StatelessWidget {
                                           padding: const EdgeInsets.all(4),
                                           decoration: BoxDecoration(
                                             color: _paleBlue,
-                                            borderRadius:
-                                                BorderRadius.circular(9),
-                                            border:
-                                                Border.all(color: _lineBlue),
+                                            borderRadius: BorderRadius.circular(
+                                              9,
+                                            ),
+                                            border: Border.all(
+                                              color: _lineBlue,
+                                            ),
                                           ),
                                           child: ProviderLogo(
                                             provider: p,
@@ -1628,8 +1714,9 @@ class _ClientCard extends StatelessWidget {
                                         ),
                                         decoration: BoxDecoration(
                                           color: _paleBlue,
-                                          borderRadius:
-                                              BorderRadius.circular(9),
+                                          borderRadius: BorderRadius.circular(
+                                            9,
+                                          ),
                                           border: Border.all(color: _lineBlue),
                                         ),
                                         child: Text(

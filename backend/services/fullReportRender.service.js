@@ -3,6 +3,7 @@
 //   - PDF  : one 1280x720 page per slide, via Puppeteer
 //   - PNGs : one image per slide (used to build PPTX / DOCX that match the deck)
 const puppeteer = require('puppeteer');
+const { chromeLaunchOptions } = require('../lib/browserRuntime');
 
 const SLIDE_W = 1280;
 const SLIDE_H = 720;
@@ -16,10 +17,7 @@ async function getBrowser() {
       if (b && b.isConnected()) return b;
     } catch (_) { /* fall through to relaunch */ }
   }
-  browserPromise = puppeteer.launch({
-    headless: 'new',
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
-  });
+  browserPromise = puppeteer.launch(chromeLaunchOptions());
   return browserPromise;
 }
 

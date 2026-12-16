@@ -85,6 +85,7 @@ async function sendReportDeadlineReminders() {
 const attendancePolicy = require('./lib/attendancePolicy');
 const { runAutoAbsence } = require('./jobs/auto-absence');
 const { runAutoCheckout, runEndOfDayClose } = require('./jobs/auto-checkout');
+const { purgeExpiredReportDrafts } = require('./jobs/report-draft-retention');
 const { ensureAttendancePolicyTables } = require('./controllers/attendancePolicySettingsController');
 const { ensureAuthSchema } = require('./lib/ensureAuthSchema');
 
@@ -104,6 +105,19 @@ db.checkDatabaseConnection()
 cron.schedule('5 9 * * *', () => {
   sendReportDeadlineReminders().catch((error) =>
     console.error('Report deadline reminder job failed:', error.message));
+}, { timezone: 'Asia/Kolkata' });
+
+// Storage retention: unapproved report workspaces keep only the current and
+// previous month. Approved reports remain in administrator-only history until
+// an administrator explicitly deletes them.
+cron.schedule('15 0 * * *', () => {
+  purgeExpiredReportDrafts(db)
+    .then((result) => {
+      if (result.deletedDrafts) {
+        console.log(`Report draft retention removed ${result.deletedDrafts} expired draft(s).`);
+      }
+    })
+    .catch((error) => console.error('Report draft retention failed:', error.message));
 }, { timezone: 'Asia/Kolkata' });
 
 // Auto-checkout: every minute, check open sessions for out-of-radius or no-GPS situations

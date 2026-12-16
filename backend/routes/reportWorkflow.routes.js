@@ -29,22 +29,21 @@ const {
   updateField,
   updateScreenshot,
   uploadScreenshots,
+  uploadDraftAsset,
 } = require('../controllers/reportWorkflow.controller');
 
 const router = express.Router();
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024, files: 12 },
+  // Image uploads have no product byte-size ceiling. The report UI prepares
+  // images for OCR first; keeping the API unbounded prevents a clear, large
+  // dashboard or a high-resolution creative from being rejected solely by
+  // its file size.
+  limits: { files: 12 },
 });
 const parseScreenshots = (req, res, next) => {
   upload.array('screenshots', 12)(req, res, (error) => {
     if (!error) return next();
-    if (error.code === 'LIMIT_FILE_SIZE') {
-      return res.status(413).json({
-        success: false,
-        message: 'Each screenshot must be 10 MB or smaller.',
-      });
-    }
     if (error.code === 'LIMIT_UNEXPECTED_FILE' || error.code === 'LIMIT_FILE_COUNT') {
       return res.status(400).json({
         success: false,
@@ -57,18 +56,18 @@ const parseScreenshots = (req, res, next) => {
 const parseScreenshot = (req, res, next) => {
   upload.single('screenshot')(req, res, (error) => {
     if (!error) return next();
-    if (error.code === 'LIMIT_FILE_SIZE') {
-      return res.status(413).json({
-        success: false,
-        message: 'A screenshot must be 10 MB or smaller.',
-      });
-    }
     if (error.code === 'LIMIT_UNEXPECTED_FILE') {
       return res.status(400).json({
         success: false,
         message: 'Upload the replacement using the screenshot field.',
       });
     }
+    return next(error);
+  });
+};
+const parseDraftAsset = (req, res, next) => {
+  upload.single('image')(req, res, (error) => {
+    if (!error) return next();
     return next(error);
   });
 };
@@ -104,6 +103,7 @@ router.post('/drafts/:draftId/submit', submitDraft);
 router.post('/drafts/:draftId/export/:format', exportDraft);
 router.get('/drafts/:draftId/screenshots', listScreenshots);
 router.post('/drafts/:draftId/screenshots', parseScreenshots, uploadScreenshots);
+router.post('/drafts/:draftId/assets', parseDraftAsset, uploadDraftAsset);
 router.get('/drafts/:draftId/screenshots/:screenshotId/image', readScreenshot);
 router.put('/drafts/:draftId/screenshots/:screenshotId', parseScreenshot, replaceScreenshot);
 router.patch('/drafts/:draftId/screenshots/:screenshotId/provider', updateScreenshot);
@@ -123,9 +123,24 @@ router.use((error, req, res, next) => {
   if (status >= 500) {
     console.error('Report workflow request failed:', error.stack || error.message);
   }
+  const detail = String(error?.message || '');
+  const transientDatabaseError =
+    /connection is in closed state|connection.*closed|protocol_connection_lost|connection lost/i.test(
+      detail,
+    );
+  const packetError = /max_allowed_packet|packet.*(large|big)|er_net_packet/i.test(
+    detail,
+  );
+  const message = status < 500
+    ? error.message
+    : packetError
+    ? 'The database packet limit interrupted this image save. Restart the API once so its report-image database setting is applied, then retry Save report.'
+    : transientDatabaseError
+    ? 'The database connection was interrupted while saving. Please retry Save report.'
+    : 'Unable to complete the report workflow request.';
   return res.status(status).json({
     success: false,
-    message: status < 500 ? error.message : 'Unable to complete the report workflow request.',
+    message,
   });
 });
 

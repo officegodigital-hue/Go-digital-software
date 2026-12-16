@@ -96,6 +96,7 @@ function harness(options = {}) {
         if (/SET status\s*=\s*\?/.test(compact)) row.status = params[0];
         const bytes = params.find((value) => Buffer.isBuffer(value));
         if (bytes) row.payload = bytes;
+        if (/SET payload\s*=\s*\?,\s*draft_id\s*=\s*\?/.test(compact)) row.draft_id = params[1];
         if (/content_version\s*=\s*content_version\s*\+\s*1/.test(compact)) row.content_version += 1;
       }
       return [{ affectedRows: row ? 1 : 0 }];
@@ -170,13 +171,17 @@ test('pending reports cannot be downloaded, including by an administrator', asyn
   }
 });
 
-test('approved submission downloads use its saved values', async () => {
+test('only an administrator can download an approved submission', async () => {
   const h = harness({ submissions: [submission('approved')] });
   const res = response();
-  await h.controller.previewSubmission({ user: employee, params: { id: 31, format: 'pptx' } }, res);
+  await h.controller.previewSubmission({ user: administrator, params: { id: 31, format: 'pptx' } }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(h.rendered[0].payload.snapshots[0].metrics.views, '100');
   assert.equal(h.rendered[0].format, 'pptx');
+
+  const employeeDownload = response();
+  await h.controller.previewSubmission({ user: employee, params: { id: 31, format: 'pptx' } }, employeeDownload);
+  assert.equal(employeeDownload.statusCode, 403);
 });
 
 test('approved reports cannot reopen for editing', async () => {
@@ -225,7 +230,7 @@ test('an approved report export ignores edited caller values', async () => {
   const h = harness({ submissions: [submission('approved')] });
   const res = response();
   const changed = report({ snapshots: [{ provider: 'FACEBOOK', metrics: { views: '9999' } }] });
-  await h.controller.downloadFullReportPpt({ user: employee, params: { format: 'pdf' }, body: changed }, res);
+  await h.controller.downloadFullReportPpt({ user: administrator, params: { format: 'pdf' }, body: changed }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(h.rendered[0].payload.snapshots[0].metrics.views, '100');
 });
@@ -252,6 +257,19 @@ test('saving a pending report updates the same submission and increments its con
   assert.equal(h.submissions[0].status, 'pending');
   assert.equal(JSON.parse(h.submissions[0].payload).snapshots[0].metrics.views, '250');
   assert.equal(h.statements.some(({ sql }) => /^INSERT INTO report_submissions/.test(sql)), false);
+  assert.equal(h.transaction.committed, 1);
+});
+
+test('resuming a legacy pending submission links it to the selected shared draft', async () => {
+  const h = harness({ submissions: [submission('pending', { draft_id: null })] });
+  const res = response();
+  await h.controller.updatePendingSubmission({
+    user: employee, params: { id: 31 }, body: { reportData: report({ draftId: 8 }) },
+  }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.draftId, 8);
+  assert.equal(h.submissions[0].draft_id, 8);
+  assert.equal(JSON.parse(h.submissions[0].payload).draftId, 8);
   assert.equal(h.transaction.committed, 1);
 });
 
@@ -334,6 +352,6 @@ test('approving current content locks the draft and enables the saved report dow
   assert.ok(h.statements.some(({ sql, params }) => sql.startsWith('UPDATE report_workflow_drafts SET status') && params[0] === 'approved'));
   assert.equal(h.transaction.committed, 1);
   const download = response();
-  await h.controller.previewSubmission({ user: employee, params: { id: 31, format: 'pptx' } }, download);
+  await h.controller.previewSubmission({ user: administrator, params: { id: 31, format: 'pptx' } }, download);
   assert.equal(download.statusCode, 200);
 });

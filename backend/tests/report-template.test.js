@@ -73,7 +73,7 @@ test('dashboard screenshots without template frames remain visible in the report
   const fallbackSlide = await zip.file('ppt/slides/slide2.xml').async('string');
 
   assert.equal((presentation.match(/<p:sldId\b/g) || []).length, 2);
-  assert.match(fallbackSlide, /Google Ads Dashboard/);
+  assert.match(fallbackSlide, /Google Ads — Dashboard/);
   assert.match(fallbackSlide, /Report screenshot GOOGLE_ADS/);
 });
 
@@ -108,6 +108,32 @@ test('PowerPoint export preserves an uploaded template without placeholders', as
   const slide = await zip.file('ppt/slides/slide1.xml').async('string');
 
   assert.match(slide, /Client-specific report design/);
+});
+
+test('deleting a PowerPoint page removes only that page from the generated draft', async () => {
+  const source = new PptxGenJS();
+  source.addSlide().addText('Client Monthly Report');
+  source.addSlide().addText('Channel Summary');
+  source.addSlide().addText('Next Month Plan');
+
+  const output = await fillPowerPointTemplate(await source.write('nodebuffer'), {
+    deletedSlideIds: ['2'],
+  });
+  const zip = await JSZip.loadAsync(output);
+  const presentation = await zip.file('ppt/presentation.xml').async('string');
+  const relationships = await zip.file('ppt/_rels/presentation.xml.rels').async('string');
+  const slideTargets = new Map(
+    [...relationships.matchAll(/<Relationship\b[^>]*\bId="([^"]+)"[^>]*\bTarget="([^"]+)"[^>]*\/>/g)]
+      .map((match) => [match[1], match[2]]),
+  );
+  const renderedTargets = [...presentation.matchAll(/<p:sldId\b[^>]*\br:id="([^"]+)"[^>]*\/>/g)]
+    .map((match) => slideTargets.get(match[1]));
+
+  assert.equal((presentation.match(/<p:sldId\b/g) || []).length, 2);
+  assert.ok(!renderedTargets.includes('slides/slide2.xml'));
+  // The shared source remains reusable; only the generated presentation list
+  // changed, which is how per-draft deletion avoids touching the master.
+  assert.match(await zip.file('ppt/slides/slide2.xml').async('string'), /Channel Summary/);
 });
 
 test('field extraction and replacement support dynamic keys split across PowerPoint text runs', async () => {
@@ -349,6 +375,6 @@ test('PowerPoint includes Instagram screenshots and keeps named poster slots', a
   assert.equal([...creative.matchAll(/<p:pic>/g)].length, 2);
   assert.match(creative, /Report screenshot CREATIVE_SHOWCASE_POSTER_8/);
   assert.match(creative, /<a:off x="4572000" y="914400"\/>/);
-  assert.match(await readSlide(4), /Instagram Dashboard.*<p:pic>/);
+  assert.match(await readSlide(4), /Instagram — Dashboard.*<p:pic>/);
   assert.match(await readSlide(5), /Creative Showcase - Poster 4.*<p:pic>/);
 });

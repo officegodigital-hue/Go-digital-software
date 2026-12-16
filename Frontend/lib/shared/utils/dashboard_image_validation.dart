@@ -1,46 +1,23 @@
 // lib/shared/utils/dashboard_image_validation.dart
 import 'dart:typed_data';
 
-enum DashboardImageValidationIssue {
-  tooSmall,
-  tooLarge,
-  unsupported,
-}
+enum DashboardImageValidationIssue { unsupported }
 
 class DashboardImageValidationResult {
-  const DashboardImageValidationResult({
-    required this.isValid,
-    this.issue,
-  });
+  const DashboardImageValidationResult({required this.isValid, this.issue});
 
   final bool isValid;
   final DashboardImageValidationIssue? issue;
 }
 
 class DashboardImageValidation {
-  static DashboardImageValidationResult check(
-    Uint8List bytes, {
-    bool requireMinimumSize = true,
-  }) {
-    // 1 MB = 1,000,000 bytes, 10 MB = 10,000,000 bytes
-    const int minBytes = 50 * 1024;
-    const int maxBytes = 10 * 1024 * 1024;
-
-    if (requireMinimumSize && bytes.length < minBytes) {
-      return const DashboardImageValidationResult(
-        isValid: false,
-        issue: DashboardImageValidationIssue.tooSmall,
-      );
-    }
-
-    if (bytes.length > maxBytes) {
-      return const DashboardImageValidationResult(
-        isValid: false,
-        issue: DashboardImageValidationIssue.tooLarge,
-      );
-    }
-
-    // Verify common image signatures (PNG, JPEG, WebP)
+  static DashboardImageValidationResult check(Uint8List bytes) {
+    // Do not reject an image because of its byte size. A clear 89 KB image can
+    // be perfectly usable, and a high-resolution dashboard can legitimately be
+    // much larger. Upload preparation converts decodable images into JPEG/PNG
+    // before this check, so this only protects the OCR/report flow from data
+    // which is not an image at all.
+    // Verify common image signatures (PNG, JPEG, WebP).
     bool isSupported = false;
     if (bytes.length > 12) {
       // PNG signature: 89 50 4E 47 0D 0A 1A 0A

@@ -59,10 +59,34 @@ const pool = mysql.createPool({
   connectTimeout: Number(process.env.DB_CONNECT_TIMEOUT || 30000),
 });
 
-// Best-effort: raise the server's max_allowed_packet so large report payloads
-// are accepted. Needs SUPER / SYSTEM_VARIABLES_ADMIN (root@localhost has it).
-// Only affects connections opened afterwards, which covers report submissions.
-// The durable fix is `max_allowed_packet=256M` in my.cnf + a MySQL restart.
+// Report drafts keep screenshots and poster images with their report data.
+// A default MariaDB packet is commonly only 16 MB, which can disconnect a
+// save after several perfectly valid dashboard images are selected. Raise the
+// server default at startup when this local DB account permits it. There is no
+// UI image-size ceiling; this only removes an infrastructure bottleneck.
+const requestedPacketBytes = Math.min(
+  Math.max(Number(process.env.REPORT_DB_PACKET_BYTES || 256 * 1024 * 1024), 16 * 1024 * 1024),
+  1024 * 1024 * 1024,
+);
+
+async function configureReportPacket(connection) {
+  try {
+    const [rows] = await connection.query("SHOW GLOBAL VARIABLES LIKE 'max_allowed_packet'");
+    const current = Number(rows[0]?.Value || rows[0]?.value || 0);
+    if (current >= requestedPacketBytes) return false;
+    // [requestedPacketBytes] is an application-controlled finite number,
+    // clamped above before interpolation.
+    await connection.query(`SET GLOBAL max_allowed_packet = ${requestedPacketBytes}`);
+    console.log(`✅ Database max_allowed_packet raised to ${requestedPacketBytes} bytes for report images`);
+    return true;
+  } catch (error) {
+    // Hosted DB users may not have SYSTEM_VARIABLES_ADMIN. Normal database
+    // work still continues and the server logs the durable configuration hint.
+    console.warn(`Report image packet configuration skipped: ${error.message}`);
+    return false;
+  }
+}
+
 let startupCheck = null;
 async function checkDatabaseConnection({ attempts = 5, delayMs = 2000 } = {}) {
   if (startupCheck) return startupCheck;
@@ -91,9 +115,14 @@ async function checkDatabaseConnection({ attempts = 5, delayMs = 2000 } = {}) {
 }
 
 pool.getConnection()
-  .then(connection => {
+  .then(async connection => {
     console.log('✅ Database pool created successfully');
-    connection.release();
+    const packetChanged = await configureReportPacket(connection);
+    // max_allowed_packet is copied into a MySQL session at connect time. Drop
+    // the one startup connection after a global change so the pool creates a
+    // fresh session using the enlarged value for report saves.
+    if (packetChanged) connection.destroy();
+    else connection.release();
   })
   .catch(err => {
     console.error('❌ Database pool error:', err.message);

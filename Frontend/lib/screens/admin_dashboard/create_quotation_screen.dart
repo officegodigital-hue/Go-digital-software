@@ -561,7 +561,7 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
 
       final pdf = pw.Document();
 
-      const PdfColor blue = PdfColor.fromInt(0xFF0052CC);
+      const PdfColor blue = PdfColor.fromInt(0xFF015DC2);
       const PdfColor white = PdfColor.fromInt(0xFFFFFFFF);
       const PdfColor grey = PdfColor.fromInt(0xFFF0F0F0);
       const PdfColor black = PdfColor.fromInt(0xFF000000);
@@ -574,23 +574,132 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
 
       if (validItems.isEmpty) return null;
 
+      final descriptionLineCount = validItems.fold<int>(
+        0,
+        (count, item) => count + item.descriptionCtrl.text.split('\n').length,
+      );
+      final supplementaryLineCount =
+          (_includeNotes ? notesController.text.split('\n').length + 2 : 0) +
+          (_includeTerms ? termsController.text.split('\n').length + 1 : 0);
+      final compactLayout = descriptionLineCount + supplementaryLineCount > 14;
+      final veryCompactLayout = descriptionLineCount + supplementaryLineCount > 22;
+      final itemTextSize = veryCompactLayout ? 7.5 : (compactLayout ? 8.5 : 10.0);
+      final itemPadding = veryCompactLayout ? 3.0 : (compactLayout ? 4.5 : 8.0);
+      final summaryTextSize = compactLayout ? 10.0 : 12.0;
+      final supplementaryTextSize = veryCompactLayout ? 7.0 : (compactLayout ? 8.0 : 9.0);
+      final sealSize = compactLayout ? 60.0 : 80.0;
+
+      String formatAmount(double value) =>
+          NumberFormat('#,##,##0', 'en_IN').format(value.round());
+
       pw.Widget tableCell(String text, {
         bool bold = false,
         pw.Alignment align = pw.Alignment.centerLeft,
-        double fontSize = 10,
+        double? fontSize,
       }) {
         return pw.Container(
-          padding: const pw.EdgeInsets.all(8),
+          padding: pw.EdgeInsets.all(itemPadding),
           alignment: align,
           child: pw.Text(
             text,
             style: pw.TextStyle(
               font: bold ? fontBold : font,
-              fontSize: fontSize,
+              fontSize: fontSize ?? itemTextSize,
             ),
           ),
         );
       }
+
+      pw.Widget invoiceStyleHeader() => pw.Container(
+        height: 35,
+        padding: const pw.EdgeInsets.fromLTRB(16, 12, 16, 14),
+        child: pw.Row(
+          children: [
+            pw.Expanded(child: pw.Container(height: 9, color: blue)),
+            pw.SizedBox(width: 8),
+            pw.Container(width: 10, height: 9, color: blue),
+            pw.SizedBox(width: 4),
+            pw.Container(width: 10, height: 9, color: blue),
+            pw.SizedBox(width: 4),
+            pw.Container(width: 10, height: 9, color: blue),
+            pw.SizedBox(width: 4),
+            pw.Container(width: 20, height: 9, color: blue),
+          ],
+        ),
+      );
+
+      pw.Widget quotationFooter({bool showContact = false}) => pw.Padding(
+        padding: const pw.EdgeInsets.fromLTRB(16, 0, 16, 10),
+        child: pw.Column(
+          mainAxisSize: pw.MainAxisSize.min,
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: [
+            if (showContact)
+              pw.Padding(
+                padding: const pw.EdgeInsets.fromLTRB(4, 4, 4, 6),
+                child: pw.Text(
+                  'Office.  +91 94449 43094   |   Email. godigitalmadras@gmail.com   |   Website. www.godigital.ind.in',
+                  style: pw.TextStyle(font: fontBold, fontSize: 8.7),
+                ),
+              ),
+            pw.Container(
+              color: blue,
+              padding: const pw.EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+              child: pw.Column(
+                mainAxisSize: pw.MainAxisSize.min,
+                children: [
+                  pw.Text(
+                    'GO DIGITAL',
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(font: fontBold, fontSize: 10.5, color: white),
+                  ),
+                  pw.SizedBox(height: 2),
+                  pw.Text(
+                    'No. 14, Udhayasuriyan Nagar, Guduvancheri, Tamil Nadu 603202',
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(font: font, fontSize: 8.5, color: white),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+
+      pw.Widget quotationBankDetails() => pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(horizontal: 20),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Align(
+              alignment: pw.Alignment.centerRight,
+              child: pw.SizedBox(
+                width: sealSize,
+                height: sealSize,
+                child: pw.Image(sealImage, fit: pw.BoxFit.contain),
+              ),
+            ),
+            pw.Text(
+              'BANK ACCOUNT DETAILS',
+              style: pw.TextStyle(
+                font: fontBold,
+                fontSize: compactLayout ? 12 : 15,
+                decoration: pw.TextDecoration.underline,
+              ),
+            ),
+            pw.SizedBox(height: 3),
+            pw.Text(
+              'NAME: GO DIGITAL | BANK: IDFC FIRST BANK | A/C NO: 10075087276 | BRANCH: KILPAUK | IFSC: IDFB0080121',
+              style: pw.TextStyle(font: fontBold, fontSize: compactLayout ? 7.5 : 9.5, color: blue),
+            ),
+            pw.SizedBox(height: 3),
+            pw.Text(
+              'Office.  +91 94449 43094   |   Email. godigitalmadras@gmail.com   |   Website. www.godigital.ind.in',
+              style: pw.TextStyle(font: fontBold, fontSize: compactLayout ? 9 : 12),
+            ),
+          ],
+        ),
+      );
 
       pdf.addPage(
         pw.Page(
@@ -600,34 +709,26 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
             return pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.stretch,
               children: [
-                pw.Container(
-                  color: blue,
-                  height: 28,
-                  padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  child: pw.Row(
-                    mainAxisAlignment: pw.MainAxisAlignment.end,
-                    children: [
-                      pw.Container(width: 10, height: 10, color: white, margin: const pw.EdgeInsets.only(left: 5)),
-                      pw.Container(width: 10, height: 10, color: white, margin: const pw.EdgeInsets.only(left: 5)),
-                      pw.Container(width: 10, height: 10, color: white, margin: const pw.EdgeInsets.only(left: 5)),
-                      pw.Container(width: 10, height: 10, color: white, margin: const pw.EdgeInsets.only(left: 5)),
-                    ],
-                  ),
-                ),
+                invoiceStyleHeader(),
 
                 pw.Expanded(
                   child: pw.Padding(
-                    padding: const pw.EdgeInsets.fromLTRB(20, 10, 20, 10),
+                    padding: pw.EdgeInsets.fromLTRB(
+                      20,
+                      compactLayout ? 4 : 10,
+                      20,
+                      compactLayout ? 4 : 10,
+                    ),
                     child: pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.Container(
                           width: 140,
-                          height: 50,
+                          height: compactLayout ? 40 : 50,
                           child: pw.Image(logoImage, fit: pw.BoxFit.contain),
                         ),
 
-                        pw.SizedBox(height: 3),
+                        pw.SizedBox(height: compactLayout ? 1 : 3),
 
                         pw.Container(
                           decoration: pw.BoxDecoration(border: pw.Border.all(color: black, width: 1)),
@@ -710,7 +811,7 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                           border: pw.TableBorder.all(color: black, width: 1),
                           defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
                           columnWidths: {
-                            0: const pw.FixedColumnWidth(30),
+                            0: const pw.FixedColumnWidth(40),
                             1: const pw.FlexColumnWidth(2),
                             2: const pw.FixedColumnWidth(40),
                             3: const pw.FixedColumnWidth(60),
@@ -732,23 +833,23 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                               pw.TableRow(children: [
                                 tableCell((i + 1).toString(), align: pw.Alignment.center),
                                 pw.Container(
-                                  padding: const pw.EdgeInsets.all(8),
+                                  padding: pw.EdgeInsets.all(itemPadding),
                                   alignment: pw.Alignment.centerLeft,
                                   child: validItems[i].descriptionCtrl.text.isEmpty 
-                                      ? pw.Text('-', style: pw.TextStyle(font: font, fontSize: 10))
+                                      ? pw.Text('-', style: pw.TextStyle(font: font, fontSize: itemTextSize))
                                       : pw.Column(
                                           crossAxisAlignment: pw.CrossAxisAlignment.start,
                                           children: [
                                             pw.Text(
                                               validItems[i].descriptionCtrl.text.split('\n')[0],
-                                              style: pw.TextStyle(font: fontBold, fontSize: 10, color: black),
+                                              style: pw.TextStyle(font: fontBold, fontSize: itemTextSize, color: black),
                                             ),
                                             ...validItems[i].descriptionCtrl.text.split('\n').skip(1).map((line) {
                                               return pw.Padding(
-                                                padding: const pw.EdgeInsets.only(top: 2),
+                                                padding: pw.EdgeInsets.only(top: compactLayout ? 1 : 2),
                                                 child: pw.Text(
                                                   line.trim(),
-                                                  style: pw.TextStyle(font: font, fontSize: 10, color: black),
+                                                  style: pw.TextStyle(font: font, fontSize: itemTextSize, color: black),
                                                 ),
                                               );
                                             }),
@@ -756,8 +857,8 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                                         ),
                                 ),
                                 tableCell((int.tryParse(validItems[i].qtyCtrl.text) ?? 1).toString(), align: pw.Alignment.center),
-                                tableCell(_parseAmount(validItems[i].rateCtrl.text).toStringAsFixed(0), align: pw.Alignment.center),
-                                tableCell(_rowAmount(validItems[i]).toStringAsFixed(0), align: pw.Alignment.center),
+                                tableCell(formatAmount(_parseAmount(validItems[i].rateCtrl.text)), align: pw.Alignment.center),
+                                tableCell(formatAmount(_rowAmount(validItems[i])), align: pw.Alignment.center),
                               ]),
                           ],
                         ),
@@ -766,93 +867,93 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                           border: pw.TableBorder.all(color: black, width: 1),
                           columnWidths: {
                             0: const pw.FlexColumnWidth(3),
-                            1: const pw.FixedColumnWidth(125),
+                            1: const pw.FixedColumnWidth(65),
                           },
                           children: [
                             pw.TableRow(children: [
                               pw.Container(
-                                padding: const pw.EdgeInsets.all(4),
+                                padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
                                 alignment: pw.Alignment.center,
-                                child: pw.Text('TOTAL AMOUNT', style: pw.TextStyle(font: fontBold, fontSize: 12)),
+                                child: pw.Text('TOTAL AMOUNT', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
                               ),
                               pw.Container(
-                                padding: const pw.EdgeInsets.all(4),
+                                padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
                                 alignment: pw.Alignment.center,
-                                child: pw.Text('₹ ${subtotal.toStringAsFixed(0)} /-', style: pw.TextStyle(font: fontBold, fontSize: 12)),
+                                child: pw.Text('₹ ${formatAmount(subtotal)} /-', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
                               ),
                             ]),
 
                             if (discount > 0)
                               pw.TableRow(children: [
                                 pw.Container(
-                                  padding: const pw.EdgeInsets.all(4),
+                                  padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
                                   alignment: pw.Alignment.center,
-                                  child: pw.Text('DISCOUNT', style: pw.TextStyle(font: fontBold, fontSize: 12)),
+                                  child: pw.Text('DISCOUNT', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
                                 ),
                                 pw.Container(
-                                  padding: const pw.EdgeInsets.all(4),
+                                  padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
                                   alignment: pw.Alignment.center,
-                                  child: pw.Text('₹ ${discount.toStringAsFixed(0)} /-', style: pw.TextStyle(font: fontBold, fontSize: 12)),
+                                  child: pw.Text('₹ ${formatAmount(discount)} /-', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
                                 ),
                               ]),
 
                             if (tax > 0)
                               pw.TableRow(children: [
                                 pw.Container(
-                                  padding: const pw.EdgeInsets.all(4),
+                                  padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
                                   alignment: pw.Alignment.center,
-                                  child: pw.Text('TAX (18% GST)', style: pw.TextStyle(font: fontBold, fontSize: 12)),
+                                  child: pw.Text('TAX (18% GST)', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
                                 ),
                                 pw.Container(
-                                  padding: const pw.EdgeInsets.all(4),
+                                  padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
                                   alignment: pw.Alignment.center,
-                                  child: pw.Text('₹ ${tax.toStringAsFixed(0)} /-', style: pw.TextStyle(font: fontBold, fontSize: 12)),
+                                  child: pw.Text('₹ ${formatAmount(tax)} /-', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
                                 ),
                               ]),
 
                             pw.TableRow(children: [
                               pw.Container(
-                                padding: const pw.EdgeInsets.all(4),
+                                padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
                                 alignment: pw.Alignment.center,
-                                child: pw.Text('GRAND TOTAL', style: pw.TextStyle(font: fontBold, fontSize: 12)),
+                                child: pw.Text('GRAND TOTAL', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
                               ),
                               pw.Container(
-                                padding: const pw.EdgeInsets.all(4),
+                                padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
                                 alignment: pw.Alignment.center,
-                                child: pw.Text('₹ ${total.toStringAsFixed(0)} /-', style: pw.TextStyle(font: fontBold, fontSize: 12)),
+                                child: pw.Text('₹ ${formatAmount(total)} /-', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
                               ),
                             ]),
                           ],
                         ),
                         
-                        pw.SizedBox(height: 10),
+                        pw.SizedBox(height: compactLayout ? 4 : 10),
 
                         if (_includeNotes && notesController.text.isNotEmpty) ...[
-                          pw.Text('Notes', style: pw.TextStyle(font: fontBold, fontSize: 8)),
-                          pw.SizedBox(height: 2),
+                          pw.Text('Notes', style: pw.TextStyle(font: fontBold, fontSize: veryCompactLayout ? 6.5 : 8)),
+                          pw.SizedBox(height: compactLayout ? 1 : 2),
                           if (expiryController.text.isNotEmpty)
-                            pw.Text('Valid until: ${expiryController.text}', style: pw.TextStyle(font: fontBold, fontSize: 9, color: blue)),
+                            pw.Text('Valid until: ${expiryController.text}', style: pw.TextStyle(font: fontBold, fontSize: supplementaryTextSize, color: blue)),
                           ...notesController.text.split('\n').map((note) {
                             return pw.Padding(
-                              padding: const pw.EdgeInsets.only(bottom: 2),
+                              padding: pw.EdgeInsets.only(bottom: compactLayout ? 1 : 2),
                               child: pw.Text(
                                 note.trim().isEmpty ? '' : note.trim(),
-                                style: pw.TextStyle(font: font, fontSize: 9),
+                                style: pw.TextStyle(font: font, fontSize: supplementaryTextSize),
                               ),
                             );
                           }),
-                          pw.SizedBox(height: 6),
+                          pw.SizedBox(height: compactLayout ? 3 : 6),
                         ],
 
                         if (_includeTerms && termsController.text.isNotEmpty) ...[
-                          pw.Text('Terms & Conditions', style: pw.TextStyle(font: fontBold, fontSize: 8)),
-                          pw.SizedBox(height: 2),
+                          pw.Text('Terms & Conditions', style: pw.TextStyle(font: fontBold, fontSize: veryCompactLayout ? 6.5 : 8)),
+                          pw.SizedBox(height: compactLayout ? 1 : 2),
                           ...termsController.text.split('\n').map((term) {
                             return pw.Padding(
-                              padding: const pw.EdgeInsets.only(bottom: 2),
+                              padding: pw.EdgeInsets.only(bottom: compactLayout ? 1 : 2),
                               child: pw.Text(
                                 term.trim().isEmpty ? '' : term.trim(),
-                                style: pw.TextStyle(font: font, fontSize: 9),
+                                style: pw.TextStyle(font: font, fontSize: supplementaryTextSize),
                               ),
                             );
                           }),
@@ -862,63 +963,9 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                   ),
                 ),
 
-                pw.Column(
-                  mainAxisSize: pw.MainAxisSize.min,
-                  crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-                  children: [
-                    pw.Padding(
-                      padding: const pw.EdgeInsets.symmetric(horizontal: 20),
-                      child: pw.Row(
-                        mainAxisAlignment: pw.MainAxisAlignment.end,
-                        children: [
-                          pw.Container(
-                            width: 80,
-                            height: 80,
-                            child: pw.Image(sealImage, fit: pw.BoxFit.contain),
-                          ),
-                        ],
-                      ),
-                    ),
-                    pw.Padding(
-                      padding: const pw.EdgeInsets.symmetric(horizontal: 20),
-                      child: pw.Column(
-                        crossAxisAlignment: pw.CrossAxisAlignment.start,
-                        children: [
-                          pw.Text(
-                            'BANK ACCOUNT DETAILS',
-                            style: pw.TextStyle(font: fontBold, fontSize: 15, decoration: pw.TextDecoration.underline),
-                          ),
-                          pw.SizedBox(height: 3),
-                          pw.Text(
-                            'NAME: GO DIGITAL | BANK: IDFC FIRST BANK | A/C NO: 10075087276 | BRANCH: KILPAUK | IFSC: IDFB0080121',
-                            style: pw.TextStyle(font: fontBold, fontSize: 9.5, color: blue),
-                          ),
-                          pw.SizedBox(height: 3),
-                          pw.Text(
-                            'Office: +91 94449 43094 | Email: godigitalindaras@gmail.com | Website: www.godigital.ind.in',
-                            style: pw.TextStyle(font: font, fontSize: 12),
-                            textAlign: pw.TextAlign.left,
-                          ),
-                        ],
-                      ),
-                    ),
-                    pw.Container(
-                      color: blue,
-                      width: double.infinity,
-                      padding: const pw.EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                      child: pw.Column(
-                        mainAxisSize: pw.MainAxisSize.min,
-                        children: [
-                          pw.Text('GO DIGITAL', style: pw.TextStyle(font: fontBold, fontSize: 14, color: white)),
-                          pw.SizedBox(height: 2),
-                          pw.Text('No:14, Udaya Suriyan Nagar, Guduvanchery 603202 Near Olala Cafe',
-                              style: pw.TextStyle(font: font, fontSize: 10, color: white),
-                              textAlign: pw.TextAlign.center),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                quotationBankDetails(),
+                pw.SizedBox(height: compactLayout ? 2 : 4),
+                quotationFooter(),
               ],
             );
           },
@@ -950,10 +997,31 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
           );
         }
       }
-return pdf.save();
+      return await pdf.save();
     } catch (e) {
       return null; 
     }
+  }
+
+  String _quotationPdfFileName() {
+    final rawClientName = clientNameController.text.trim();
+    final clientName = rawClientName.isEmpty
+        ? 'client'
+        : rawClientName
+            .replaceAll(RegExp(r'[\\/:*?"<>|]+'), ' ')
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim()
+            .toLowerCase();
+
+    DateTime documentDate;
+    try {
+      documentDate = DateFormat('dd/MM/yyyy').parseStrict(dateController.text);
+    } catch (_) {
+      documentDate = DateTime.tryParse(dateController.text) ?? DateTime.now();
+    }
+
+    final monthYear = DateFormat('MMM yyyy').format(documentDate).toLowerCase();
+    return '$clientName - quotation - $monthYear.pdf';
   }
 
   Future<void> _shareQuotationPDF(double subtotal, double discount, double total, double tax, double paid, double balance) async {
@@ -961,7 +1029,7 @@ return pdf.save();
       final pdfBytes = await _generateQuotationPDFBytes(subtotal, discount, total, tax, paid, balance);
       if (pdfBytes == null || pdfBytes.isEmpty) return;
 
-      final fileName = 'QT_${quotationNoController.text}.pdf';
+      final fileName = _quotationPdfFileName();
       try {
         final directory = await getApplicationDocumentsDirectory();
         final file = File('${directory.path}/$fileName');
@@ -970,7 +1038,7 @@ return pdf.save();
         await Share.shareXFiles(
           [XFile(file.path)],
           text: 'Please find the quotation attached: ${quotationNoController.text}',
-          subject: 'Quotation: ${quotationNoController.text}',
+          subject: fileName.replaceAll('.pdf', ''),
         );
         return;
       } catch (_) {}
@@ -986,7 +1054,7 @@ return pdf.save();
 
       await Printing.layoutPdf(
         onLayout: (PdfPageFormat format) async => pdfBytes,
-        name: 'Quotation_${quotationNoController.text}',
+        name: _quotationPdfFileName(),
         format: PdfPageFormat.a4,
       );
     } catch (e) {}

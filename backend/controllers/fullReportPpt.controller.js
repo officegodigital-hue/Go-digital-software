@@ -3,6 +3,11 @@ const db = require('../config/db');
 const { createHash } = require('node:crypto');
 const JSZip = require('jszip');
 const { gzipSync, gunzipSync } = require('node:zlib');
+const {
+  extractEmbeddedReportImages,
+  hydrateStoredDraftImages,
+  replaceStoredDraftImages,
+} = require('../lib/reportDraftImages');
 const { payloadPlatforms } = require('../lib/reportPlatforms');
 const { createNotification } = require('../routes/notifications');
 const { buildReportHtml } = require('../services/reportHtml.service');
@@ -47,6 +52,34 @@ async function isReportAdmin(user) {
 
 function workflowError(status, message) {
   return Object.assign(new Error(message), { status });
+}
+
+// A lost MySQL socket must not let rollback hide the original query failure.
+// In particular, mysql2 otherwise replaces an image-payload error with
+// "Can't add new command when connection is in closed state" and returns an
+// unusable connection to the pool.
+async function rollbackPreservingError(connection, originalError, label) {
+  if (!connection) return originalError;
+  try {
+    await connection.rollback();
+  } catch (rollbackError) {
+    console.error(`${label} rollback skipped after database disconnect:`, rollbackError.message);
+    try {
+      connection.destroy();
+    } catch (_) {
+      // The pool will discard a closed connection on release as well.
+    }
+  }
+  return originalError;
+}
+
+function releaseConnection(connection) {
+  if (!connection) return;
+  try {
+    connection.release();
+  } catch (releaseError) {
+    console.warn('Report submission database connection release skipped:', releaseError.message);
+  }
 }
 
 async function userName(id) {
@@ -243,6 +276,16 @@ async function saveClientReportHistory({
 
 async function downloadFullReportPpt(req, res) {
   try {
+    // A draft can be downloaded by its assigned handlers for native editing.
+    // This flag is only set by the guarded report-workflow draft export route;
+    // the public report export endpoint continues to require approval.
+    const editableDraftExport = req.editableDraftExport === true;
+    if (isEmployee(req.user) && !(await isReportAdmin(req.user)) && !editableDraftExport) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only administrators can download saved approved reports.',
+      });
+    }
     let source = req.body || {};
     const businessId = Number.parseInt(req.body?.businessId, 10);
     const screenshotOnly = req.body?.reportTemplate === 'EMPLOYEE_ADMIN';
@@ -260,7 +303,7 @@ async function downloadFullReportPpt(req, res) {
     }
     // Report exports must use the exact approved submission, never new values
     // posted by an editor after approval.
-    if (screenshotOnly || isEmployee(req.user)) {
+    if ((screenshotOnly || isEmployee(req.user)) && !editableDraftExport) {
       const { company, month, year } = reportPeriod(req.body);
       if (!await isReportAdmin(req.user) && !(await canAccessReportClient(db, req.user, company))) {
         return res.status(403).json({
@@ -273,7 +316,7 @@ async function downloadFullReportPpt(req, res) {
       const exactId = Number.isSafeInteger(submissionId) && submissionId > 0;
       const exactDraft = !exactId && Number.isSafeInteger(draftId) && draftId > 0;
       const [approved] = await db.query(
-        `SELECT payload FROM report_submissions
+        `SELECT payload, draft_id FROM report_submissions
          WHERE company_name = ? AND report_month = ? AND report_year = ?
            AND status = 'approved'
            ${exactId ? 'AND id = ?' : exactDraft ? 'AND draft_id = ?' : ''}
@@ -281,11 +324,16 @@ async function downloadFullReportPpt(req, res) {
         [company, month, year, ...(exactId ? [submissionId] : exactDraft ? [draftId] : [])],
       );
       const selected = payloadPlatforms(source);
-      const approvedPayload = approved.map((row) => JSON.parse(row.payload.toString('utf8')))
-        .find((payload) => {
-          const platforms = payloadPlatforms(payload);
-          return platforms.size === selected.size && [...selected].every((platform) => platforms.has(platform));
-        });
+      let approvedPayload;
+      for (const row of approved) {
+        let candidate = JSON.parse(row.payload.toString('utf8'));
+        if (row.draft_id) candidate = await hydrateStoredDraftImages(db, row.draft_id, candidate);
+        const platforms = payloadPlatforms(candidate);
+        if (platforms.size === selected.size && [...selected].every((platform) => platforms.has(platform))) {
+          approvedPayload = candidate;
+          break;
+        }
+      }
       if (!approvedPayload) {
         return res.status(403).json({ success: false, message: 'This report needs admin approval before it can be downloaded. Use "Pass report" to submit it for approval.' });
       }
@@ -307,25 +355,30 @@ async function downloadFullReportPpt(req, res) {
       : 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
     const fileName = `${client}_Full_Report_${period}.${format}`;
 
-    // Persist to the client's report history so it can be viewed/re-downloaded
-    // later. A history failure must never fail the download itself.
-    try {
-      const now = new Date();
-      await saveClientReportHistory({
-        clientName: req.body?.clientName,
-        clientId: req.body?.clientId ?? req.body?.businessId,
-        month: Number(req.body?.reportMonth) || now.getMonth() + 1,
-        year: Number(req.body?.reportYear) || now.getFullYear(),
-        format,
-        fileName,
-        contentType,
-        file,
-        userId: req.user?.id,
-        template: generated.template,
-        payload,
-      });
-    } catch (historyError) {
-      console.error('Report history save failed:', historyError.message);
+    // Native-edit downloads are working copies, not client-facing history.
+    // They must not appear as an approved/saved report merely because a
+    // handler opened the draft in PowerPoint or LibreOffice.
+    if (!editableDraftExport) {
+      // Persist to the client's report history so it can be viewed/re-downloaded
+      // later. A history failure must never fail the download itself.
+      try {
+        const now = new Date();
+        await saveClientReportHistory({
+          clientName: req.body?.clientName,
+          clientId: req.body?.clientId ?? req.body?.businessId,
+          month: Number(req.body?.reportMonth) || now.getMonth() + 1,
+          year: Number(req.body?.reportYear) || now.getFullYear(),
+          format,
+          fileName,
+          contentType,
+          file,
+          userId: req.user?.id,
+          template: generated.template,
+          payload,
+        });
+      } catch (historyError) {
+        console.error('Report history save failed:', historyError.message);
+      }
     }
 
     res.set({
@@ -384,7 +437,13 @@ async function saveClientProfile(req, res) {
 async function getClientReportCompanies(req, res) {
   try {
     const [profiles] = await db.query('SELECT company_name FROM client_profiles');
-    const [history] = await db.query('SELECT DISTINCT company_name FROM client_full_report_history');
+    // Saved/approved report history is an administrator record. Employees can
+    // still see their assigned clients through client_profiles, but not past
+    // downloadable reports or their client names from the history table.
+    const reportAdmin = await isReportAdmin(req.user);
+    const [history] = reportAdmin
+      ? await db.query('SELECT DISTINCT company_name FROM client_full_report_history')
+      : [[]];
     const assigned = isEmployee(req.user)
       ? new Set((await listAssignedReportClients(db, req.user.id)).map((client) => client.name.toLowerCase()))
       : null;
@@ -402,6 +461,9 @@ async function getClientReportCompanies(req, res) {
 // Rich client list for the Report dashboard: logo + report count + last report.
 async function getClientsDetailed(req, res) {
   try {
+    if (!(await isReportAdmin(req.user))) {
+      return res.status(403).json({ success: false, message: 'Administrator access is required.' });
+    }
     const [profiles] = await db.query(
       `SELECT cp.company_name AS name, cp.logo_data, cp.logo_mime_type,
          (SELECT COUNT(*) FROM client_full_report_history h WHERE h.company_name = cp.company_name) AS report_count,
@@ -457,14 +519,11 @@ async function getClientsDetailed(req, res) {
 // ---- Client report history ------------------------------------------------
 async function getClientReportHistory(req, res) {
   try {
+    if (!(await isReportAdmin(req.user))) {
+      return res.status(403).json({ success: false, message: 'Only administrators can view saved approved reports.' });
+    }
     const name = String(req.query.companyName || '').trim();
     if (!name) return res.json({ success: true, reports: [] });
-    if (isEmployee(req.user) && !(await canAccessReportClient(db, req.user, name))) {
-      return res.status(403).json({
-        success: false,
-        message: 'You do not have a Task Manager assignment for this client.',
-      });
-    }
     const params = [name];
     let sql = `SELECT id, company_name, report_month, report_year, file_format, file_name, content_type, created_at
                FROM client_full_report_history WHERE company_name = ?`;
@@ -489,18 +548,15 @@ async function getClientReportHistory(req, res) {
 
 async function downloadClientReportHistory(req, res) {
   try {
+    if (!(await isReportAdmin(req.user))) {
+      return res.status(403).json({ success: false, message: 'Only administrators can download saved approved reports.' });
+    }
     const [rows] = await db.query(
       'SELECT company_name, file_name, content_type, file_data FROM client_full_report_history WHERE id = ? LIMIT 1',
       [req.params.id],
     );
     if (!rows[0]) return res.status(404).json({ success: false, message: 'Saved report not found.' });
     const row = rows[0];
-    if (isEmployee(req.user) && !(await canAccessReportClient(db, req.user, row.company_name))) {
-      return res.status(403).json({
-        success: false,
-        message: 'You do not have a Task Manager assignment for this client.',
-      });
-    }
     res.set({
       'Content-Type': row.content_type,
       'Content-Disposition': `attachment; filename="${row.file_name}"`,
@@ -516,14 +572,14 @@ async function downloadClientReportHistory(req, res) {
 
 async function getClientReportHistoryData(req, res) {
   try {
+    if (!(await isReportAdmin(req.user))) {
+      return res.status(403).json({ success: false, message: 'Only administrators can open saved approved reports.' });
+    }
     const [rows] = await db.query(
       'SELECT company_name, report_data, file_format, file_data FROM client_full_report_history WHERE id = ? LIMIT 1',
       [req.params.id],
     );
     if (!rows[0]) return res.status(404).json({ success: false, message: 'Saved report not found.' });
-    if (isEmployee(req.user) && !(await canAccessReportClient(db, req.user, rows[0].company_name))) {
-      return res.status(403).json({ success: false, message: 'You do not have access to this report.' });
-    }
     if (!rows[0].report_data) {
       return res.status(404).json({ success: false, message: 'This report has no editable source data.' });
     }
@@ -575,7 +631,7 @@ async function getClientReportHistoryData(req, res) {
 
 async function deleteClientReportHistory(req, res) {
   try {
-    if (!hasReportAdminAccess(req.user)) {
+    if (!(await isReportAdmin(req.user))) {
       return res.status(403).json({
         success: false,
         message: 'Only report administrators can delete saved report history.',
@@ -660,7 +716,12 @@ async function submitReportForApproval(req, res) {
             (current.draft_id && Number(current.draft_id) !== draftId)) throw workflowError(403, 'This submission does not belong to this report.');
         if (linked.some((item) => item.status === 'approved')) throw workflowError(409, 'Approved reports are read-only.');
       }
-      const submitted = payloadPlatforms(body);
+      const embeddedImages = extractEmbeddedReportImages(body);
+      if (draftId && embeddedImages.hasImageCollection) {
+        await replaceStoredDraftImages(connection, draftId, embeddedImages.images);
+      }
+      const persistedBody = embeddedImages.reportData;
+      const submitted = payloadPlatforms(persistedBody);
       const [existing] = await connection.query(
         `SELECT id, payload, submitted_by_user_id
          FROM report_submissions
@@ -678,7 +739,7 @@ async function submitReportForApproval(req, res) {
           throw workflowError(409, 'This platform already has a pending report. Open that report from Draft Folder to edit it.');
         }
       }
-      const serialized = Buffer.from(JSON.stringify(body));
+      const serialized = Buffer.from(JSON.stringify(persistedBody));
       if (current) {
         await connection.query(`UPDATE report_submissions SET payload = ?, draft_id = ?, status = 'pending',
           content_version = content_version + 1, reviewed_at = NULL, reviewed_by_user_id = NULL,
@@ -772,6 +833,46 @@ async function listSubmissions(req, res) {
   }
 }
 
+// Slide notes are deliberately fetched only when an administrator opens them.
+// Keeping them out of the queue list avoids transferring image-heavy report
+// payloads just to render the approval cards.
+async function getSubmissionNotes(req, res) {
+  try {
+    if (!await isReportAdmin(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only report administrators can view internal slide notes.',
+      });
+    }
+    const [[row]] = await db.query(
+      'SELECT payload FROM report_submissions WHERE id = ? LIMIT 1',
+      [req.params.id],
+    );
+    if (!row) {
+      return res.status(404).json({ success: false, message: 'Submission not found.' });
+    }
+    let payload = {};
+    try {
+      payload = JSON.parse(Buffer.isBuffer(row.payload)
+        ? row.payload.toString('utf8')
+        : String(row.payload || '{}'));
+    } catch (_) {
+      return res.status(422).json({ success: false, message: 'The report notes could not be read.' });
+    }
+    const rawNotes = payload?.slideComments;
+    const notes = rawNotes && typeof rawNotes === 'object' && !Array.isArray(rawNotes)
+      ? Object.entries(rawNotes)
+        .map(([slideId, note]) => ({ slideId: String(slideId), note: String(note || '').trim() }))
+        .filter((item) => item.note)
+        .slice(0, 80)
+      : [];
+    return res.json({ success: true, notes });
+  } catch (error) {
+    console.error('getSubmissionNotes error:', error.message);
+    return res.status(500).json({ success: false, message: 'Unable to load internal slide notes.' });
+  }
+}
+
 // Latest submission status for a client + period (employee download gating UI).
 async function latestSubmissionStatus(req, res) {
   try {
@@ -805,11 +906,18 @@ async function latestSubmissionStatus(req, res) {
 async function previewSubmission(req, res) {
   try {
     const [rows] = await db.query(
-      'SELECT payload, company_name, status FROM report_submissions WHERE id = ? LIMIT 1',
+      'SELECT payload, company_name, status, draft_id FROM report_submissions WHERE id = ? LIMIT 1',
       [req.params.id],
     );
     if (!rows[0]) return res.status(404).json({ success: false, message: 'Submission not found.' });
-    if (!await isReportAdmin(req.user) && isEmployee(req.user) && !(await canAccessReportClient(db, req.user, rows[0].company_name))) {
+    const reportAdmin = await isReportAdmin(req.user);
+    if (rows[0].status === 'approved' && !reportAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only administrators can open saved approved reports.',
+      });
+    }
+    if (!reportAdmin && isEmployee(req.user) && !(await canAccessReportClient(db, req.user, rows[0].company_name))) {
       return res.status(403).json({
         success: false,
         message: 'You do not have a Task Manager assignment for this client.',
@@ -829,7 +937,11 @@ async function previewSubmission(req, res) {
           : 'This report is still awaiting approval.',
       });
     }
-    const payload = applyPreviewOverrides(JSON.parse(rows[0].payload.toString('utf8')));
+    let submittedPayload = JSON.parse(rows[0].payload.toString('utf8'));
+    if (rows[0].draft_id) {
+      submittedPayload = await hydrateStoredDraftImages(db, rows[0].draft_id, submittedPayload);
+    }
+    const payload = applyPreviewOverrides(submittedPayload);
     let file = (await generateReportFile(payload, format || 'pdf')).file;
     if (!Buffer.isBuffer(file)) file = Buffer.from(file);
     const type = format === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
@@ -893,24 +1005,47 @@ async function updatePendingSubmission(req, res) {
     if (!reportAdmin && !await canEditReportPlatforms(db, req.user, row.company_name, payloadPlatforms(body))) {
       throw workflowError(403, 'You can edit only your assigned report platforms.');
     }
-    const payload = { ...body, clientName: row.company_name, reportMonth: Number(row.report_month),
-      reportYear: Number(row.report_year), submissionId: Number(row.id), draftId: row.draft_id ? Number(row.draft_id) : null };
+    // Older pending submissions were created before shared workflow drafts
+    // existed.  When an author resumes one, attach it to the draft opened by
+    // the editor instead of leaving a second, empty "#new" draft behind.
+    let draftId = row.draft_id ? Number(row.draft_id) : null;
+    const requestedDraftId = Number(body.draftId);
+    if (!draftId && Number.isSafeInteger(requestedDraftId) && requestedDraftId > 0) {
+      const [[draft]] = await connection.query(
+        `SELECT id, client_name, DATE_FORMAT(reporting_month, '%Y-%m') AS period, status
+           FROM report_workflow_drafts WHERE id = ? FOR UPDATE`,
+        [requestedDraftId],
+      );
+      const submissionPeriod = `${Number(row.report_year)}-${String(Number(row.report_month)).padStart(2, '0')}`;
+      if (!draft || String(draft.client_name) !== String(row.company_name) || draft.period !== submissionPeriod) {
+        throw workflowError(409, 'The selected draft belongs to a different client or reporting month.');
+      }
+      if (draft.status === 'approved') throw workflowError(409, 'Approved reports are read-only.');
+      draftId = Number(draft.id);
+    }
+    const embeddedImages = extractEmbeddedReportImages(body);
+    if (draftId && embeddedImages.hasImageCollection && req.body?.preserveSavedImages !== true) {
+      await replaceStoredDraftImages(connection, draftId, embeddedImages.images);
+    }
+    const payload = { ...embeddedImages.reportData, clientName: row.company_name, reportMonth: Number(row.report_month),
+      reportYear: Number(row.report_year), submissionId: Number(row.id), draftId };
     const serialized = Buffer.from(JSON.stringify(payload));
     const changed = !Buffer.from(row.payload).equals(serialized);
-    if (changed) {
-      await connection.query('UPDATE report_submissions SET payload = ?, content_version = content_version + 1 WHERE id = ?', [serialized, row.id]);
+    const draftChanged = Number(row.draft_id || 0) !== Number(draftId || 0);
+    if (changed || draftChanged) {
+      await connection.query('UPDATE report_submissions SET payload = ?, draft_id = ?, content_version = content_version + 1 WHERE id = ?', [serialized, draftId, row.id]);
     }
-    if (row.draft_id) {
-      await connection.query('UPDATE report_workflow_drafts SET report_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [serialized, row.draft_id]);
+    if (draftId) {
+      await connection.query('UPDATE report_workflow_drafts SET report_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [serialized, draftId]);
     }
     await connection.commit();
     return res.json({ success: true, submissionId: Number(row.id), status: row.status,
-      contentVersion: Number(row.content_version) + (changed ? 1 : 0) });
+      draftId, contentVersion: Number(row.content_version) + (changed || draftChanged ? 1 : 0) });
   } catch (error) {
-    if (connection) await connection.rollback();
+    await rollbackPreservingError(connection, error, 'Pending report update');
     return res.status(error.status || 500).json({ success: false, message: error.message });
   } finally {
-    if (connection) connection.release();
+    releaseConnection(connection);
   }
 }
 
@@ -1001,7 +1136,11 @@ async function reviewSubmission(req, res, decision) {
     if (decision === 'approved' && rows[0].payload) {
       void (async () => {
         try {
-          const payload = applyPreviewOverrides(JSON.parse(rows[0].payload.toString('utf8')));
+          let storedPayload = JSON.parse(rows[0].payload.toString('utf8'));
+          if (rows[0].draft_id) {
+            storedPayload = await hydrateStoredDraftImages(db, rows[0].draft_id, storedPayload);
+          }
+          const payload = applyPreviewOverrides(storedPayload);
           const generated = await generateReportFile(payload, 'pdf');
           let file = generated.file;
           if (!Buffer.isBuffer(file)) file = Buffer.from(file);
@@ -1049,6 +1188,7 @@ module.exports = {
   downloadFullReportPpt,
   submitReportForApproval,
   listSubmissions,
+  getSubmissionNotes,
   latestSubmissionStatus,
   previewSubmission,
   editRejectedSubmission,

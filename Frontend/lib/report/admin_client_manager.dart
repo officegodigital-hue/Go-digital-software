@@ -92,7 +92,10 @@ class _ReportClientManagerState extends State<ReportClientManager> {
           },
         );
         final cards =
-            client.putIfAbsent('taskManagerCards', () => <Map<String, dynamic>>[])
+            client.putIfAbsent(
+                  'taskManagerCards',
+                  () => <Map<String, dynamic>>[],
+                )
                 as List;
         cards.add(card);
       }
@@ -182,7 +185,9 @@ class _ReportClientManagerState extends State<ReportClientManager> {
   }
 
   int _statusCount(String status) => _clients
-      .where((c) => (c['status']?.toString() ?? 'active').toLowerCase() == status)
+      .where(
+        (c) => (c['status']?.toString() ?? 'active').toLowerCase() == status,
+      )
       .length;
 
   Widget _statusFilterChip(String label, String value, int count) {
@@ -266,7 +271,9 @@ class _ReportClientManagerState extends State<ReportClientManager> {
   }
 
   Future<void> _revokeOrReassign(
-      String company, Map<String, dynamic> employee) async {
+    String company,
+    Map<String, dynamic> employee,
+  ) async {
     final others = _employees
         .where((e) => (e['id'] as num?)?.toInt() != employee['employeeId'])
         .toList();
@@ -286,9 +293,7 @@ class _ReportClientManagerState extends State<ReportClientManager> {
       );
       await _load();
       _notify();
-      _toast(result.reassignTo != null
-          ? 'Reassigned.'
-          : 'Assignment revoked.');
+      _toast(result.reassignTo != null ? 'Reassigned.' : 'Assignment revoked.');
     } catch (error) {
       _toast('$error');
     }
@@ -298,20 +303,25 @@ class _ReportClientManagerState extends State<ReportClientManager> {
     final company = client['companyName']?.toString() ?? '';
     final reports = (client['reportCount'] as num?)?.toInt() ?? 0;
     if (reports > 0) {
-      _toast('This client has report history and cannot be deleted. '
-          'Revoke or reassign instead.');
+      _toast(
+        'This client has report history and cannot be deleted. '
+        'Revoke or reassign instead.',
+      );
       return;
     }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Delete client?'),
-        content: Text('Remove "$company" and its assignments? '
-            'This cannot be undone.'),
+        content: Text(
+          'Remove "$company" and its assignments? '
+          'This cannot be undone.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () => Navigator.pop(context, true),
@@ -351,16 +361,26 @@ class _ReportClientManagerState extends State<ReportClientManager> {
                 gradient: const LinearGradient(colors: [_blue, _sky]),
                 borderRadius: BorderRadius.circular(18),
                 boxShadow: [
-                  BoxShadow(color: _blue.withValues(alpha: .22), blurRadius: 22, offset: const Offset(0, 8)),
+                  BoxShadow(
+                    color: _blue.withValues(alpha: .22),
+                    blurRadius: 22,
+                    offset: const Offset(0, 8),
+                  ),
                 ],
               ),
               child: const Padding(
                 padding: EdgeInsets.all(16),
-                child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  color: Colors.white,
+                ),
               ),
             ),
             const SizedBox(height: 14),
-            const Text('Loading clients...', style: TextStyle(color: _mutedBlue, fontWeight: FontWeight.w600)),
+            const Text(
+              'Loading clients...',
+              style: TextStyle(color: _mutedBlue, fontWeight: FontWeight.w600),
+            ),
           ],
         ),
       );
@@ -374,7 +394,13 @@ class _ReportClientManagerState extends State<ReportClientManager> {
             color: Colors.white,
             borderRadius: BorderRadius.circular(24),
             border: Border.all(color: _lineBlue),
-            boxShadow: const [BoxShadow(color: Color(0x0c082d61), blurRadius: 28, offset: Offset(0, 10))],
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0c082d61),
+                blurRadius: 28,
+                offset: Offset(0, 10),
+              ),
+            ],
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -382,16 +408,44 @@ class _ReportClientManagerState extends State<ReportClientManager> {
               Container(
                 width: 62,
                 height: 62,
-                decoration: BoxDecoration(color: const Color(0xfffff0f0), borderRadius: BorderRadius.circular(20)),
-                child: const Icon(Icons.cloud_off_rounded, color: Color(0xffd9485f), size: 30),
+                decoration: BoxDecoration(
+                  color: const Color(0xfffff0f0),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Icon(
+                  Icons.cloud_off_rounded,
+                  color: Color(0xffd9485f),
+                  size: 30,
+                ),
               ),
               const SizedBox(height: 16),
-              const Text('Couldn’t load clients', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: _navy)),
+              const Text(
+                'Couldn’t load clients',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  color: _navy,
+                ),
+              ),
               const SizedBox(height: 8),
-              Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: _mutedBlue, height: 1.5)),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: _mutedBlue, height: 1.5),
+              ),
               const SizedBox(height: 18),
               FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: _blue, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13))),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _blue,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 22,
+                    vertical: 14,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                ),
                 onPressed: _load,
                 icon: const Icon(Icons.refresh_rounded),
                 label: const Text('Try again'),
@@ -571,13 +625,28 @@ class _ReportClientManagerState extends State<ReportClientManager> {
                   isDense: true,
                   prefixIcon: const Icon(Icons.search_rounded, color: _blue),
                   hintText: 'Search clients by company name...',
-                  hintStyle: const TextStyle(color: Color(0xff91a4c0), fontSize: 13),
+                  hintStyle: const TextStyle(
+                    color: Color(0xff91a4c0),
+                    fontSize: 13,
+                  ),
                   filled: true,
                   fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 17, horizontal: 16),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: const BorderSide(color: _lineBlue)),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: const BorderSide(color: _lineBlue)),
-                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: const BorderSide(color: _blue, width: 1.6)),
+                  contentPadding: const EdgeInsets.symmetric(
+                    vertical: 17,
+                    horizontal: 16,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(15),
+                    borderSide: const BorderSide(color: _lineBlue),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(15),
+                    borderSide: const BorderSide(color: _lineBlue),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(15),
+                    borderSide: const BorderSide(color: _blue, width: 1.6),
+                  ),
                 ),
               ),
             ),
@@ -603,8 +672,10 @@ class _ReportClientManagerState extends State<ReportClientManager> {
                   backgroundColor: Colors.transparent,
                   foregroundColor: Colors.white,
                   shadowColor: Colors.transparent,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 19, vertical: 17),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 19,
+                    vertical: 17,
+                  ),
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(15),
@@ -634,45 +705,92 @@ class _ReportClientManagerState extends State<ReportClientManager> {
         if (_filtered.isEmpty)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 42),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22), border: Border.all(color: _lineBlue)),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Container(width: 68, height: 68, decoration: BoxDecoration(color: _paleBlue, borderRadius: BorderRadius.circular(22)), child: const Icon(Icons.business_center_outlined, size: 32, color: _blue)),
-              const SizedBox(height: 14),
-              Text(
-                _search.text.trim().isNotEmpty
-                    ? 'No matching clients'
-                    : _statusFilter == 'active'
-                        ? 'No clients added yet'
-                        : 'No ${_statusFilter == 'hold' ? 'on-hold' : 'inactive'} clients',
-                style: const TextStyle(color: _navy, fontSize: 17, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _search.text.trim().isNotEmpty
-                    ? 'Try another company name or clear your search.'
-                    : _statusFilter == 'active'
-                        ? 'Add your first client to start managing reports.'
-                        : 'There are no clients in this state right now.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: _mutedBlue, height: 1.5),
-              ),
-              if (_search.text.trim().isEmpty && _statusFilter == 'active') ...[
-                const SizedBox(height: 16),
-                FilledButton.icon(onPressed: () => _openEditor(), icon: const Icon(Icons.add_rounded), label: const Text('Add your first client'), style: FilledButton.styleFrom(backgroundColor: _blue, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)), padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13))),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: _lineBlue),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 68,
+                  height: 68,
+                  decoration: BoxDecoration(
+                    color: _paleBlue,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: const Icon(
+                    Icons.business_center_outlined,
+                    size: 32,
+                    color: _blue,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  _search.text.trim().isNotEmpty
+                      ? 'No matching clients'
+                      : _statusFilter == 'active'
+                      ? 'No clients added yet'
+                      : 'No ${_statusFilter == 'hold' ? 'on-hold' : 'inactive'} clients',
+                  style: const TextStyle(
+                    color: _navy,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _search.text.trim().isNotEmpty
+                      ? 'Try another company name or clear your search.'
+                      : _statusFilter == 'active'
+                      ? 'Add your first client to start managing reports.'
+                      : 'There are no clients in this state right now.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: _mutedBlue, height: 1.5),
+                ),
+                if (_search.text.trim().isEmpty &&
+                    _statusFilter == 'active') ...[
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: () => _openEditor(),
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('Add your first client'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _blue,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 13,
+                      ),
+                    ),
+                  ),
+                ],
               ],
-            ]),
+            ),
           )
         else
           LayoutBuilder(
             builder: (_, c) {
-              final cols = c.maxWidth > 1100 ? 3 : c.maxWidth > 720 ? 2 : 1;
+              final cols = c.maxWidth > 1100
+                  ? 3
+                  : c.maxWidth > 720
+                  ? 2
+                  : 1;
               return GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 itemCount: _filtered.length,
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: cols,
-                  mainAxisExtent: 292,
+                  // The card contains a client header, provider chips, and a
+                  // scrollable assigned-team area. 292px clipped the bottom
+                  // of real client cards at browser zoom levels, producing a
+                  // RenderFlex overflow. Keep room for every fixed section.
+                  mainAxisExtent: 356,
                   crossAxisSpacing: 16,
                   mainAxisSpacing: 16,
                 ),
@@ -683,7 +801,10 @@ class _ReportClientManagerState extends State<ReportClientManager> {
                     onOpen: () => _openMonthly(_filtered[i]),
                     onEdit: () => _openEditor(_filtered[i]),
                     onDelete: () => _delete(_filtered[i]),
-                    onRevoke: (emp) => _revokeOrReassign(_filtered[i]['companyName']?.toString() ?? '', emp),
+                    onRevoke: (emp) => _revokeOrReassign(
+                      _filtered[i]['companyName']?.toString() ?? '',
+                      emp,
+                    ),
                   ),
                 ),
               );
@@ -714,7 +835,9 @@ class _ClientCard extends StatelessWidget {
     final name = client['companyName']?.toString() ?? 'Client';
     final category = client['businessCategory']?.toString() ?? '';
     final reports = (client['reportCount'] as num?)?.toInt() ?? 0;
-    final providers = (client['providers'] as List? ?? const []).map((e) => '$e').toList();
+    final providers = (client['providers'] as List? ?? const [])
+        .map((e) => '$e')
+        .toList();
     final employees = (client['employees'] as List? ?? const [])
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
@@ -723,8 +846,8 @@ class _ClientCard extends StatelessWidget {
     final employeeNames = employees
         .map((e) => e['employeeName']?.toString() ?? '')
         .toSet();
-    for (final rawName in
-        (client['taskManagerEmployees'] as List? ?? const [])) {
+    for (final rawName
+        in (client['taskManagerEmployees'] as List? ?? const [])) {
       final employeeName = rawName.toString();
       if (employeeName.isNotEmpty && employeeNames.add(employeeName)) {
         employees.add({
@@ -747,102 +870,338 @@ class _ClientCard extends StatelessWidget {
             color: Colors.white,
             borderRadius: BorderRadius.circular(22),
             border: Border.all(color: _lineBlue),
-            boxShadow: const [BoxShadow(color: Color(0x0d082d61), blurRadius: 22, offset: Offset(0, 8))],
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0d082d61),
+                blurRadius: 22,
+                offset: Offset(0, 8),
+              ),
+            ],
           ),
           clipBehavior: Clip.antiAlias,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(height: 5, decoration: const BoxDecoration(gradient: LinearGradient(colors: [_navy, _blue, _sky]))),
+              Container(
+                height: 5,
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(colors: [_navy, _blue, _sky]),
+                ),
+              ),
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [_blue, _sky]), borderRadius: BorderRadius.circular(15), boxShadow: [BoxShadow(color: _blue.withValues(alpha: .17), blurRadius: 12, offset: const Offset(0, 4))]),
-                          clipBehavior: Clip.antiAlias,
-                          child: logoBytes != null
-                              ? Image.memory(logoBytes, fit: BoxFit.cover)
-                              : Center(child: Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900))),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: _navy)),
-                          const SizedBox(height: 4),
-                          Text(category.isEmpty ? 'Business category not set' : category, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: _mutedBlue, fontSize: 11.5)),
-                        ])),
-                        PopupMenuButton<String>(
-                          tooltip: 'Client actions',
-                          icon: const Icon(Icons.more_horiz_rounded, color: _mutedBlue),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                          onSelected: (v) => v == 'edit' ? onEdit() : onDelete(),
-                          itemBuilder: (_) => [
-                            const PopupMenuItem(
-                              value: 'edit',
-                              child: Row(
-                                children: [
-                                  Icon(Icons.edit_outlined, size: 18, color: _blue),
-                                  SizedBox(width: 10),
-                                  Text('Edit / assign'),
-                                ],
+                      Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [_blue, _sky],
                               ),
+                              borderRadius: BorderRadius.circular(15),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: _blue.withValues(alpha: .17),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
                             ),
-                            if (client['_reportClient'] == true)
+                            clipBehavior: Clip.antiAlias,
+                            child: logoBytes != null
+                                ? Image.memory(logoBytes, fit: BoxFit.cover)
+                                : Center(
+                                    child: Text(
+                                      name.isNotEmpty
+                                          ? name[0].toUpperCase()
+                                          : '?',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: _navy,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  category.isEmpty
+                                      ? 'Business category not set'
+                                      : category,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: _mutedBlue,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          PopupMenuButton<String>(
+                            tooltip: 'Client actions',
+                            icon: const Icon(
+                              Icons.more_horiz_rounded,
+                              color: _mutedBlue,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            onSelected: (v) =>
+                                v == 'edit' ? onEdit() : onDelete(),
+                            itemBuilder: (_) => [
                               const PopupMenuItem(
-                                value: 'delete',
+                                value: 'edit',
                                 child: Row(
                                   children: [
-                                    Icon(Icons.delete_outline_rounded, size: 18, color: Colors.red),
+                                    Icon(
+                                      Icons.edit_outlined,
+                                      size: 18,
+                                      color: _blue,
+                                    ),
                                     SizedBox(width: 10),
-                                    Text('Delete client'),
+                                    Text('Edit / assign'),
                                   ],
                                 ),
                               ),
-                          ],
-                        ),
-                      ]),
+                              if (client['_reportClient'] == true)
+                                const PopupMenuItem(
+                                  value: 'delete',
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 18,
+                                        color: Colors.red,
+                                      ),
+                                      SizedBox(width: 10),
+                                      Text('Delete client'),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
                       const SizedBox(height: 13),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(color: _paleBlue, borderRadius: BorderRadius.circular(13), border: Border.all(color: const Color(0xffe4efff))),
-                        child: Row(children: [
-                          Container(width: 31, height: 31, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)), child: const Icon(Icons.description_outlined, size: 17, color: _blue)),
-                          const SizedBox(width: 9),
-                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('$reports report${reports == 1 ? '' : 's'}', style: const TextStyle(fontSize: 12.5, color: _navy, fontWeight: FontWeight.w800)), const Text('Report history', style: TextStyle(fontSize: 10.5, color: _mutedBlue))])),
-                          const Icon(Icons.arrow_forward_rounded, size: 17, color: _blue),
-                        ]),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _paleBlue,
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(color: const Color(0xffe4efff)),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 31,
+                              height: 31,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.description_outlined,
+                                size: 17,
+                                color: _blue,
+                              ),
+                            ),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '$reports report${reports == 1 ? '' : 's'}',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: _navy,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const Text(
+                                    'Report history',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: _mutedBlue,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Icon(
+                              Icons.arrow_forward_rounded,
+                              size: 17,
+                              color: _blue,
+                            ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 12),
-                      Row(children: [const Icon(Icons.hub_outlined, size: 15, color: _blue), const SizedBox(width: 6), const Text('CONNECTED PLATFORMS', style: TextStyle(fontSize: 10, letterSpacing: .7, fontWeight: FontWeight.w900, color: _navy))]),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.hub_outlined,
+                            size: 15,
+                            color: _blue,
+                          ),
+                          const SizedBox(width: 6),
+                          const Text(
+                            'CONNECTED PLATFORMS',
+                            style: TextStyle(
+                              fontSize: 10,
+                              letterSpacing: .7,
+                              fontWeight: FontWeight.w900,
+                              color: _navy,
+                            ),
+                          ),
+                        ],
+                      ),
                       const SizedBox(height: 7),
                       if (providers.isEmpty)
-                        const Text('No platforms assigned', style: TextStyle(color: _mutedBlue, fontSize: 11.5))
+                        const Text(
+                          'No platforms assigned',
+                          style: TextStyle(color: _mutedBlue, fontSize: 11.5),
+                        )
                       else
-                        Wrap(spacing: 7, runSpacing: 6, children: providers.map((p) => Tooltip(message: providerForName(p)?.label ?? p, child: Container(padding: const EdgeInsets.all(4), decoration: BoxDecoration(color: _paleBlue, borderRadius: BorderRadius.circular(9), border: Border.all(color: _lineBlue)), child: ProviderLogo.fromName(p, size: 19, padded: true)))).toList()),
+                        Wrap(
+                          spacing: 7,
+                          runSpacing: 6,
+                          children: providers
+                              .map(
+                                (p) => Tooltip(
+                                  message: providerForName(p)?.label ?? p,
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(
+                                      color: _paleBlue,
+                                      borderRadius: BorderRadius.circular(9),
+                                      border: Border.all(color: _lineBlue),
+                                    ),
+                                    child: ProviderLogo.fromName(
+                                      p,
+                                      size: 19,
+                                      padded: true,
+                                    ),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                        ),
                       const SizedBox(height: 10),
-                      Row(children: [const Icon(Icons.people_alt_outlined, size: 15, color: _blue), const SizedBox(width: 6), const Text('ASSIGNED TEAM', style: TextStyle(fontSize: 10, letterSpacing: .7, fontWeight: FontWeight.w900, color: _navy)), const Spacer(), Text('${employees.length}', style: const TextStyle(fontSize: 10.5, color: _mutedBlue, fontWeight: FontWeight.w800))]),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.people_alt_outlined,
+                            size: 15,
+                            color: _blue,
+                          ),
+                          const SizedBox(width: 6),
+                          const Text(
+                            'ASSIGNED TEAM',
+                            style: TextStyle(
+                              fontSize: 10,
+                              letterSpacing: .7,
+                              fontWeight: FontWeight.w900,
+                              color: _navy,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${employees.length}',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              color: _mutedBlue,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
                       const SizedBox(height: 6),
                       Expanded(
                         child: employees.isEmpty
-                            ? Row(children: [Icon(Icons.person_off_outlined, size: 15, color: _mutedBlue.withValues(alpha: .8)), const SizedBox(width: 6), const Text('No employees assigned', style: TextStyle(color: _mutedBlue, fontSize: 11.5))])
-                            : SingleChildScrollView(child: Wrap(spacing: 6, runSpacing: 5, children: employees.map((e) => InputChip(
-                                label: Text(e['employeeName']?.toString() ?? 'Employee', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600)),
-                                avatar: const Icon(Icons.person_rounded, size: 14, color: _blue),
-                                backgroundColor: _paleBlue,
-                                side: const BorderSide(color: _lineBlue),
-                                visualDensity: VisualDensity.compact,
-                                onDeleted: e['taskManagerAssignment'] == true
-                                    ? null
-                                    : () => onRevoke(e),
-                                deleteIcon: const Icon(Icons.close_rounded, size: 13),
-                                deleteButtonTooltipMessage:
-                                    'Revoke / reassign',
-                              )).toList())),
+                            ? Row(
+                                children: [
+                                  Icon(
+                                    Icons.person_off_outlined,
+                                    size: 15,
+                                    color: _mutedBlue.withValues(alpha: .8),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  const Text(
+                                    'No employees assigned',
+                                    style: TextStyle(
+                                      color: _mutedBlue,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : SingleChildScrollView(
+                                child: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 5,
+                                  children: employees
+                                      .map(
+                                        (e) => InputChip(
+                                          label: Text(
+                                            e['employeeName']?.toString() ??
+                                                'Employee',
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          avatar: const Icon(
+                                            Icons.person_rounded,
+                                            size: 14,
+                                            color: _blue,
+                                          ),
+                                          backgroundColor: _paleBlue,
+                                          side: const BorderSide(
+                                            color: _lineBlue,
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                          onDeleted:
+                                              e['taskManagerAssignment'] == true
+                                              ? null
+                                              : () => onRevoke(e),
+                                          deleteIcon: const Icon(
+                                            Icons.close_rounded,
+                                            size: 13,
+                                          ),
+                                          deleteButtonTooltipMessage:
+                                              'Revoke / reassign',
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
                       ),
                     ],
                   ),
@@ -850,9 +1209,28 @@ class _ClientCard extends StatelessWidget {
               ),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                decoration: const BoxDecoration(color: Color(0xfff8fbff), border: Border(top: BorderSide(color: _lineBlue))),
-                child: const Row(children: [Text('Open monthly reports', style: TextStyle(color: _blue, fontSize: 11.5, fontWeight: FontWeight.w800)), Spacer(), Icon(Icons.arrow_outward_rounded, color: _blue, size: 16)]),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                decoration: const BoxDecoration(
+                  color: Color(0xfff8fbff),
+                  border: Border(top: BorderSide(color: _lineBlue)),
+                ),
+                child: const Row(
+                  children: [
+                    Text(
+                      'Open monthly reports',
+                      style: TextStyle(
+                        color: _blue,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Spacer(),
+                    Icon(Icons.arrow_outward_rounded, color: _blue, size: 16),
+                  ],
+                ),
               ),
             ],
           ),
@@ -903,8 +1281,9 @@ class _ClientEditorDialogState extends State<_ClientEditorDialog> {
     super.initState();
     final e = widget.existing;
     _name = TextEditingController(text: e?['companyName']?.toString() ?? '');
-    _category =
-        TextEditingController(text: e?['businessCategory']?.toString() ?? '');
+    _category = TextEditingController(
+      text: e?['businessCategory']?.toString() ?? '',
+    );
     if (e != null) {
       for (final p in (e['providers'] as List? ?? const [])) {
         final match = providerForName('$p');
@@ -940,8 +1319,8 @@ class _ClientEditorDialogState extends State<_ClientEditorDialog> {
       _logoMime = ext == 'jpg' || ext == 'jpeg'
           ? 'image/jpeg'
           : ext == 'webp'
-              ? 'image/webp'
-              : 'image/png';
+          ? 'image/webp'
+          : 'image/png';
     });
   }
 
@@ -991,9 +1370,32 @@ class _ClientEditorDialogState extends State<_ClientEditorDialog> {
     return AlertDialog(
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: const BorderSide(color: _lineBlue)),
-      titleTextStyle: const TextStyle(color: _navy, fontSize: 20, fontWeight: FontWeight.w900),
-      title: Row(children: [Container(width: 42, height: 42, decoration: BoxDecoration(gradient: const LinearGradient(colors: [_blue, _sky]), borderRadius: BorderRadius.circular(13)), child: const Icon(Icons.business_rounded, color: Colors.white)), const SizedBox(width: 12), Expanded(child: Text(_isEdit ? 'Edit client & assignment' : 'Add client'))]),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: const BorderSide(color: _lineBlue),
+      ),
+      titleTextStyle: const TextStyle(
+        color: _navy,
+        fontSize: 20,
+        fontWeight: FontWeight.w900,
+      ),
+      title: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [_blue, _sky]),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(Icons.business_rounded, color: Colors.white),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(_isEdit ? 'Edit client & assignment' : 'Add client'),
+          ),
+        ],
+      ),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
@@ -1003,12 +1405,46 @@ class _ClientEditorDialogState extends State<_ClientEditorDialog> {
               TextField(
                 controller: _name,
                 enabled: !_isEdit,
-                decoration: InputDecoration(labelText: 'Company name', prefixIcon: const Icon(Icons.business_outlined, color: _blue), filled: true, fillColor: _paleBlue.withValues(alpha: .55), border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _lineBlue)), enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _lineBlue)), focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _blue, width: 1.5))),
+                decoration: InputDecoration(
+                  labelText: 'Company name',
+                  prefixIcon: const Icon(Icons.business_outlined, color: _blue),
+                  filled: true,
+                  fillColor: _paleBlue.withValues(alpha: .55),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: _lineBlue),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: _lineBlue),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: _blue, width: 1.5),
+                  ),
+                ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: _category,
-                decoration: InputDecoration(labelText: 'Business category', prefixIcon: const Icon(Icons.category_outlined, color: _blue), filled: true, fillColor: _paleBlue.withValues(alpha: .55), border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _lineBlue)), enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _lineBlue)), focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _blue, width: 1.5))),
+                decoration: InputDecoration(
+                  labelText: 'Business category',
+                  prefixIcon: const Icon(Icons.category_outlined, color: _blue),
+                  filled: true,
+                  fillColor: _paleBlue.withValues(alpha: .55),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: _lineBlue),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: _lineBlue),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: _blue, width: 1.5),
+                  ),
+                ),
               ),
               const SizedBox(height: 12),
               Row(
@@ -1016,16 +1452,24 @@ class _ClientEditorDialogState extends State<_ClientEditorDialog> {
                   OutlinedButton.icon(
                     onPressed: _pickLogo,
                     icon: const Icon(Icons.image_outlined),
-                    label: Text(_logoBase64 == null ? 'Client logo' : 'Logo selected'),
+                    label: Text(
+                      _logoBase64 == null ? 'Client logo' : 'Logo selected',
+                    ),
                   ),
                   const SizedBox(width: 10),
                   if (_logoBase64 != null)
-                    const Icon(Icons.check_circle, color: Colors.green, size: 20),
+                    const Icon(
+                      Icons.check_circle,
+                      color: Colors.green,
+                      size: 20,
+                    ),
                 ],
               ),
               const SizedBox(height: 18),
-              const Text('Providers',
-                  style: TextStyle(fontWeight: FontWeight.w800, color: _navy)),
+              const Text(
+                'Providers',
+                style: TextStyle(fontWeight: FontWeight.w800, color: _navy),
+              ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -1053,12 +1497,16 @@ class _ClientEditorDialogState extends State<_ClientEditorDialog> {
                 }).toList(),
               ),
               const SizedBox(height: 18),
-              const Text('Assign employees',
-                  style: TextStyle(fontWeight: FontWeight.w800, color: _navy)),
+              const Text(
+                'Assign employees',
+                style: TextStyle(fontWeight: FontWeight.w800, color: _navy),
+              ),
               const SizedBox(height: 4),
               if (widget.employees.isEmpty)
-                const Text('No employees available.',
-                    style: TextStyle(color: Color(0xff8aa0c6)))
+                const Text(
+                  'No employees available.',
+                  style: TextStyle(color: Color(0xff8aa0c6)),
+                )
               else
                 ...widget.employees.map((e) {
                   final id = (e['id'] as num?)?.toInt() ?? -1;
@@ -1091,13 +1539,23 @@ class _ClientEditorDialogState extends State<_ClientEditorDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: _blue, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13))),
+          style: FilledButton.styleFrom(
+            backgroundColor: _blue,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(13),
+            ),
+          ),
           onPressed: _saving ? null : _save,
           child: _saving
               ? const SizedBox(
                   width: 18,
                   height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
                 )
               : Text(_isEdit ? 'Save' : 'Create client'),
         ),
@@ -1129,27 +1587,71 @@ class _RevokeDialogState extends State<_RevokeDialog> {
     return AlertDialog(
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: const BorderSide(color: _lineBlue)),
-      titleTextStyle: const TextStyle(color: _navy, fontSize: 20, fontWeight: FontWeight.w900),
-      title: Row(children: [Container(width: 42, height: 42, decoration: BoxDecoration(color: _paleBlue, borderRadius: BorderRadius.circular(13)), child: const Icon(Icons.person_remove_alt_1_rounded, color: _blue)), const SizedBox(width: 12), Expanded(child: Text('Revoke ${widget.employeeName}'))]),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: const BorderSide(color: _lineBlue),
+      ),
+      titleTextStyle: const TextStyle(
+        color: _navy,
+        fontSize: 20,
+        fontWeight: FontWeight.w900,
+      ),
+      title: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: _paleBlue,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(Icons.person_remove_alt_1_rounded, color: _blue),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Text('Revoke ${widget.employeeName}')),
+        ],
+      ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Optionally reassign this client to another employee '
-              '(their providers are preserved).'),
+          const Text(
+            'Optionally reassign this client to another employee '
+            '(their providers are preserved).',
+          ),
           const SizedBox(height: 12),
           DropdownButtonFormField<int?>(
             initialValue: _reassignTo,
             isExpanded: true,
-            decoration: InputDecoration(labelText: 'Reassign to (optional)', prefixIcon: const Icon(Icons.swap_horiz_rounded, color: _blue), filled: true, fillColor: _paleBlue, border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _lineBlue)), enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _lineBlue)), focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _blue, width: 1.5))),
+            decoration: InputDecoration(
+              labelText: 'Reassign to (optional)',
+              prefixIcon: const Icon(Icons.swap_horiz_rounded, color: _blue),
+              filled: true,
+              fillColor: _paleBlue,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: _lineBlue),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: _lineBlue),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: _blue, width: 1.5),
+              ),
+            ),
             items: [
               const DropdownMenuItem<int?>(
-                  value: null, child: Text('Just revoke (no reassign)')),
-              ...widget.others.map((e) => DropdownMenuItem<int?>(
-                    value: (e['id'] as num?)?.toInt(),
-                    child: Text(e['name']?.toString() ?? 'Employee'),
-                  )),
+                value: null,
+                child: Text('Just revoke (no reassign)'),
+              ),
+              ...widget.others.map(
+                (e) => DropdownMenuItem<int?>(
+                  value: (e['id'] as num?)?.toInt(),
+                  child: Text(e['name']?.toString() ?? 'Employee'),
+                ),
+              ),
             ],
             onChanged: (v) => setState(() => _reassignTo = v),
           ),
@@ -1161,7 +1663,14 @@ class _RevokeDialogState extends State<_RevokeDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: _reassignTo == null ? Colors.red : _blue, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13))),
+          style: FilledButton.styleFrom(
+            backgroundColor: _reassignTo == null ? Colors.red : _blue,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(13),
+            ),
+          ),
           onPressed: () => Navigator.pop(context, _RevokeResult(_reassignTo)),
           child: Text(_reassignTo == null ? 'Revoke' : 'Reassign'),
         ),
