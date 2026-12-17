@@ -2,6 +2,10 @@ const fs = require('fs');
 const path = require('path');
 
 async function ensureAttendanceTables(db) {
+  await db.query(`CREATE TABLE IF NOT EXISTS hrms_attendance_correction_holds (
+    attendance_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
   const sqlPath = path.join(__dirname, '..', 'sql', 'attendance.sql');
   const sql = fs.readFileSync(sqlPath, 'utf8');
   const statements = sql.split(/;\s*$/m).map(function (chunk) {

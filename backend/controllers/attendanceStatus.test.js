@@ -4,12 +4,12 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const policy = require('../lib/attendancePolicy');
 
-function correctionController(query) {
+function correctionController(query, connection) {
   const module = {exports: {}};
   vm.runInNewContext(fs.readFileSync(require.resolve('./attendanceController'), 'utf8'), {
     module, console, Date, Map, Set,
     require: path => {
-      if (path === '../config/db') return {query};
+      if (path === '../config/db') return {query, getConnection: async () => connection};
       if (path === '../lib/attendancePolicy') return policy;
       if (path === '../lib/attendanceNotify') return {notifyEmployeeById: async () => {}};
       return {};
@@ -17,6 +17,56 @@ function correctionController(query) {
   });
   return module.exports;
 }
+
+test('checkout correction approves transactionally without inserting fake GPS coordinates', async () => {
+  const calls = [];
+  const connection = {
+    beginTransaction: async () => calls.push('begin'),
+    commit: async () => calls.push('commit'),
+    rollback: async () => calls.push('rollback'),
+    release: () => calls.push('release'),
+    query: async (sql) => {
+      calls.push(sql);
+      if (sql.includes('FOR UPDATE')) return [[{status:'pending'}]];
+      return [{affectedRows:1}];
+    },
+  };
+  const controller = correctionController(async sql => {
+    if (sql.startsWith('SELECT * FROM hrms_attendance_correction_requests')) return [[{
+      attendance_id:5, employee_id:7, request_type:'checkout_correction', status:'pending',
+    }]];
+    return [[]];
+  }, connection);
+  let body;
+  await controller.approveCorrectionRequest({params:{id:1},user:{id:9}}, {
+    json: result => {body = result;}, status: code => {throw new Error(`Unexpected HTTP ${code}`);},
+  });
+  assert.equal(body.success, true);
+  assert.ok(calls.includes('commit'));
+  assert.ok(calls.some(sql => sql.includes('INSERT IGNORE INTO hrms_attendance_correction_holds')));
+  assert.ok(!calls.some(sql => sql.includes('INSERT INTO hrms_attendance_radius_departures')));
+});
+
+test('checkout correction rolls back when audit insertion fails', async () => {
+  const calls = [];
+  const connection = {
+    beginTransaction: async () => {}, commit: async () => calls.push('commit'),
+    rollback: async () => calls.push('rollback'), release: () => {},
+    query: async sql => {
+      if (sql.includes('FOR UPDATE')) return [[{status:'pending'}]];
+      if (sql.includes('INSERT INTO hrms_attendance_checkout_audit')) throw new Error('audit failed');
+      return [{affectedRows:1}];
+    },
+  };
+  const controller = correctionController(async sql => sql.startsWith('SELECT * FROM hrms_attendance_correction_requests')
+    ? [[{attendance_id:5, employee_id:7, request_type:'checkout_correction', status:'pending'}]] : [[]], connection);
+  let status;
+  await controller.approveCorrectionRequest({params:{id:1},user:{id:9}}, {
+    status: code => {status = code; return {json: () => {}};}, json: () => {},
+  });
+  assert.equal(status, 500);
+  assert.deepEqual(calls, ['rollback']);
+});
 
 test('correction times keep the recorded wall-clock time and date when serialized', async () => {
   const controller = correctionController(async sql => {

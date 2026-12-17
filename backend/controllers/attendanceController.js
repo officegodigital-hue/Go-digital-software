@@ -254,6 +254,10 @@ async function ensureAttendanceBreakTable() {
 }
 
 async function ensureAttendanceSafetyTables() {
+  await db.query(`CREATE TABLE IF NOT EXISTS hrms_attendance_correction_holds (
+    attendance_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
   await db.query(`CREATE TABLE IF NOT EXISTS hrms_attendance_radius_departures (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     attendance_id BIGINT UNSIGNED NOT NULL UNIQUE,
@@ -1571,9 +1575,12 @@ async function heartbeat(req, res) {
           : rules.radiusMeters);
         const distance = locationPolicy.distanceMeters(center, { latitude, longitude });
         if (distance <= radius) {
+          await db.query('DELETE FROM hrms_attendance_correction_holds WHERE attendance_id = ?', [record.id]);
           await db.query("UPDATE hrms_attendance_radius_departures SET status='cancelled', last_seen_at=? WHERE attendance_id=? AND status IN ('pending','auto_checked_out')", [policy.nowIstDateTime(), record.id]);
           radiusState = 'inside_radius';
         } else {
+          const [[hold]] = await db.query('SELECT attendance_id FROM hrms_attendance_correction_holds WHERE attendance_id = ?', [record.id]);
+          if (hold) return ok(res, { attendance_id: record.id, working_minutes: workingMinutes, radius_state: 'correction_hold' });
           const now = policy.nowIstDateTime();
           await db.query(`INSERT INTO hrms_attendance_radius_departures (attendance_id,employee_id,location_type,left_at,last_seen_at,latitude,longitude,distance_meters) VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE left_at=IF(status='cancelled',VALUES(left_at),left_at),last_seen_at=VALUES(last_seen_at),latitude=VALUES(latitude),longitude=VALUES(longitude),distance_meters=VALUES(distance_meters),status=IF(status='cancelled','pending',status)`, [record.id, employeeId, mode, now, now, latitude, longitude, distance]);
           const [[departure]] = await db.query('SELECT left_at FROM hrms_attendance_radius_departures WHERE attendance_id=? AND status=?', [record.id, 'pending']);
@@ -1898,13 +1905,32 @@ async function approveCorrectionRequest(req, res) {
     if (!req_row) return fail(res, 404, 'Correction request not found');
     if (req_row.status !== 'pending') return fail(res, 409, 'Correction request has already been reviewed');
     if (req_row.request_type === 'checkout_correction') {
-      await db.query(`INSERT INTO hrms_attendance_radius_departures
-        (attendance_id, employee_id, location_type, left_at, last_seen_at, status)
-        VALUES (?, ?, 'Office', ?, ?, 'auto_checked_out')
-        ON DUPLICATE KEY UPDATE status='auto_checked_out'`,
-        [req_row.attendance_id, req_row.employee_id, policy.nowIstDateTime(), policy.nowIstDateTime()]);
-      await db.query("UPDATE attendance_records SET check_out_at = NULL, working_minutes = 0, session_status = 'active' WHERE id = ?", [req_row.attendance_id]);
-      await db.query("INSERT INTO hrms_attendance_checkout_audit (attendance_id, employee_id, event_type, reason) VALUES (?, ?, 'correction_approved', ?)", [req_row.attendance_id, req_row.employee_id, 'Checkout correction approved; session reopened']);
+      const connection = await db.getConnection();
+      try {
+        await connection.beginTransaction();
+        const [[locked]] = await connection.query('SELECT status FROM hrms_attendance_correction_requests WHERE id = ? FOR UPDATE', [id]);
+        if (!locked || locked.status !== 'pending') {
+          await connection.rollback();
+          return fail(res, 409, 'Correction request has already been reviewed');
+        }
+        await connection.query('INSERT IGNORE INTO hrms_attendance_correction_holds (attendance_id) VALUES (?)', [req_row.attendance_id]);
+        await connection.query("UPDATE hrms_attendance_radius_departures SET status='auto_checked_out' WHERE attendance_id=? AND status='pending'", [req_row.attendance_id]);
+        const [updated] = await connection.query("UPDATE attendance_records SET check_out_at = NULL, working_minutes = 0, session_status = 'active' WHERE id = ? AND check_out_at IS NOT NULL", [req_row.attendance_id]);
+        if (!updated.affectedRows) {
+          await connection.rollback();
+          return fail(res, 409, 'Attendance checkout is no longer available for correction');
+        }
+        await connection.query("INSERT INTO hrms_attendance_checkout_audit (attendance_id, employee_id, event_type, reason) VALUES (?, ?, 'correction_approved', ?)", [req_row.attendance_id, req_row.employee_id, 'Checkout correction approved; session reopened']);
+        await connection.query("UPDATE hrms_attendance_correction_requests SET status='approved', reviewed_by=?, reviewed_at=NOW() WHERE id=?", [req.user.id, id]);
+        await connection.commit();
+      } catch (error) {
+        await connection.rollback();
+        throw error;
+      } finally {
+        connection.release();
+      }
+      void attnNotify.notifyEmployeeById(req_row.employee_id, { senderName: 'Admin', message: 'Your attendance correction request was approved.' });
+      return ok(res, {}, 'Attendance correction approved.');
     } else {
       const [records] = await db.query('SELECT check_in_at, check_out_at, attendance_date FROM attendance_records WHERE id=?', [req_row.attendance_id]);
       const record = records[0];

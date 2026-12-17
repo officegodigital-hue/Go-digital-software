@@ -42,7 +42,8 @@ async function runAutoCheckout() {
      JOIN hrms_employee_profiles ep ON ep.employee_user_id = ar.employee_id
      WHERE EXISTS (SELECT 1 FROM employee_users u WHERE u.id=ar.employee_id AND u.is_active=1)
        AND ar.check_in_at IS NOT NULL
-       AND ar.check_out_at IS NULL`
+       AND ar.check_out_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM hrms_attendance_correction_holds h WHERE h.attendance_id = ar.id)`
   );
 
   if (!openSessions.length) return { checked, today };
@@ -106,7 +107,7 @@ async function _doCheckout(session, checkoutAt, eventType, reason, auditAt = che
   const [updated] = await db.query(
     `UPDATE attendance_records
      SET check_out_at = ?, working_minutes = ?, session_status = 'completed'
-     WHERE id = ? AND check_out_at IS NULL`,
+     WHERE id = ? AND check_out_at IS NULL${eventType === 'outside_radius_auto_checkout' ? ' AND NOT EXISTS (SELECT 1 FROM hrms_attendance_correction_holds h WHERE h.attendance_id = attendance_records.id)' : ''}`,
     [checkoutAt, workingMinutes, session.id]
   );
   if (!updated.affectedRows) return;
