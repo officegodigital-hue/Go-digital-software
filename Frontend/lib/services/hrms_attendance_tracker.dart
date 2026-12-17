@@ -98,7 +98,7 @@ class HrmsAttendanceTracker {
   Future<void> _pingFromCache() async {
     if (!_active) return;
     final pos = _lastPosition;
-    if (pos == null) {
+    if (pos == null || DateTime.now().toUtc().difference(pos.timestamp.toUtc()).inSeconds >= 120) {
       await _pingNow();
       return;
     }
@@ -111,6 +111,7 @@ class HrmsAttendanceTracker {
         latitude: pos.latitude,
         longitude: pos.longitude,
         accuracy: pos.accuracy,
+        capturedAt: pos.timestamp,
       );
     } catch (_) {}
   }

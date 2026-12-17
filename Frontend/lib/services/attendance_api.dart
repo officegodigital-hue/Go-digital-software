@@ -119,11 +119,13 @@ class AttendanceApi {
     required double latitude,
     required double longitude,
     required double accuracy,
+    required DateTime capturedAt,
   }) {
     return _post('/attendance/location-heartbeat', {
       'latitude': latitude,
       'longitude': longitude,
       'accuracy': accuracy,
+      'capturedAt': capturedAt.toUtc().toIso8601String(),
     });
   }
 

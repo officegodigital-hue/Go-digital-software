@@ -70,7 +70,7 @@ function displayStatus(row, rules = settings) {
   const shift = shiftFor(row, rules);
   if (shift) {
     if (shift.checkOut && shift.checkOut < shift.end) return 'Early Exit';
-    if (shift.checkIn > shift.late) return 'Late';
+    if (shift.checkIn > shift.late && !Number(row.permissionCoversArrival)) return 'Late';
   } else if (Number(row.isLate) || row.status === 'late' || row.status === 'absent') {
     return 'Late';
   }

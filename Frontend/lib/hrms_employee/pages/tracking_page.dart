@@ -309,6 +309,7 @@ class _TrackingViewState extends State<_TrackingView> {
         latitude: position.latitude,
         longitude: position.longitude,
         accuracy: position.accuracy,
+        capturedAt: position.timestamp,
       );
     } catch (_) {}
   }

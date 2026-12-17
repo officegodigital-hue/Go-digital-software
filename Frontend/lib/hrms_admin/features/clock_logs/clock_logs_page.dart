@@ -2074,6 +2074,7 @@ class _ClockLogsPageState extends State<ClockLogsPage> {
       'no_gps_auto_checkout' => 'Automatic checkout',
       'end_of_day_auto_close' => 'End-of-day close',
       'undo_checkout' => 'Checkout undone',
+      'correction_approved' => 'Correction approved',
       _ => 'Checkout record',
     };
     final reason = audit['reason']?.toString().trim();
@@ -2086,6 +2087,9 @@ class _ClockLogsPageState extends State<ClockLogsPage> {
         Text(type, style: const TextStyle(color: Color(0xFF071540), fontSize: 13, fontWeight: FontWeight.w700)),
         if (reason != null && reason.isNotEmpty)
           Text(reason, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Color(0xFF65759B), fontSize: 11, height: 1.3)),
+        for (final event in (item['checkoutHistory'] as List? ?? const []).skip(1).whereType<Map>())
+          Text('${event['eventType'] ?? 'event'}: ${event['checkoutAt'] ?? '-'} — ${event['reason'] ?? ''}',
               style: const TextStyle(color: Color(0xFF65759B), fontSize: 11, height: 1.3)),
       ],
     );

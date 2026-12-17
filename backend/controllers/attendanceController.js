@@ -254,6 +254,15 @@ async function ensureAttendanceBreakTable() {
 }
 
 async function ensureAttendanceSafetyTables() {
+  await db.query(`CREATE TABLE IF NOT EXISTS hrms_attendance_radius_departures (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    attendance_id BIGINT UNSIGNED NOT NULL UNIQUE,
+    employee_id BIGINT UNSIGNED NOT NULL,
+    location_type VARCHAR(20) NOT NULL,
+    left_at DATETIME NOT NULL, last_seen_at DATETIME NOT NULL,
+    latitude DOUBLE NULL, longitude DOUBLE NULL, distance_meters DOUBLE NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'pending'
+  )`);
   try {
     await db.query('ALTER TABLE attendance_records ADD COLUMN work_mode_snapshot VARCHAR(16) NULL');
   } catch (error) {
@@ -313,6 +322,7 @@ function computeStatus(record, rules) {
     checkInAt: sqlDateTime(row.check_in_at),
     checkOutAt: sqlDateTime(row.check_out_at),
     isLate: Number(row.is_late),
+    permissionCoversArrival: row.permission_covers_arrival,
   }, rules).toLowerCase().replace(/ /g, '_');
 }
 
@@ -337,6 +347,7 @@ function serializeRecord(row, person, rules) {
     method: row.check_in_method,
     isLate: !row.admin_status_override && policy.displayStatus({
       checkInAt: sqlDateTime(row.check_in_at),
+      permissionCoversArrival: row.permission_covers_arrival,
       attendanceDate: sqlDate(row.attendance_date),
     }, rules) === 'Late',
     workingMinutes: worked,
@@ -344,6 +355,7 @@ function serializeRecord(row, person, rules) {
       status: row.attendance_status,
       adminOverride: row.admin_status_override,
       isLate: Number(row.is_late),
+      permissionCoversArrival: row.permission_covers_arrival,
       workingMinutes: worked > 0 ? worked : undefined,
       attendanceDate: sqlDate(row.attendance_date),
       checkInAt: sqlDateTime(row.check_in_at),
@@ -611,10 +623,10 @@ async function clockLogs(req, res) {
         )
       : [[]];
     const checkoutAuditByAttendanceId = new Map();
+    const checkoutHistoryByAttendanceId = new Map();
     checkoutAuditRows.forEach(function (audit) {
       const key = Number(audit.attendance_id);
-      if (checkoutAuditByAttendanceId.has(key)) return;
-      checkoutAuditByAttendanceId.set(key, {
+      const entry = {
         eventType: audit.event_type,
         checkoutAt: sqlDateTime(audit.checkout_at),
         latitude: audit.latitude == null ? null : Number(audit.latitude),
@@ -622,7 +634,10 @@ async function clockLogs(req, res) {
         accuracyMeters: audit.accuracy_meters == null ? null : Number(audit.accuracy_meters),
         reason: audit.reason || null,
         createdAt: sqlDateTime(audit.created_at)
-      });
+      };
+      if (!checkoutHistoryByAttendanceId.has(key)) checkoutHistoryByAttendanceId.set(key, []);
+      checkoutHistoryByAttendanceId.get(key).push(entry);
+      if (!checkoutAuditByAttendanceId.has(key)) checkoutAuditByAttendanceId.set(key, entry);
     });
 
     const items = records
@@ -661,6 +676,7 @@ async function clockLogs(req, res) {
           status: row.attendance_status,
           adminOverride: row.admin_status_override,
           isLate: Number(row.is_late),
+          permissionCoversArrival: row.permission_covers_arrival,
           checkInAt: sqlDateTime(row.check_in_at),
           checkOutAt: sqlDateTime(row.check_out_at),
           workingMinutes: item.workingMinutes,
@@ -669,6 +685,7 @@ async function clockLogs(req, res) {
         item.workMode = row.work_mode_snapshot || workModeByUserId.get(Number(row.employee_id)) || 'Not set';
         item.adminReason = row.admin_override_reason || null;
         item.checkoutAudit = checkoutAuditByAttendanceId.get(Number(row.id)) || null;
+        item.checkoutHistory = checkoutHistoryByAttendanceId.get(Number(row.id)) || [];
         return item;
       });
     return ok(res, {
@@ -949,7 +966,7 @@ async function employeeDashboard(req, res) {
     }
 
     const [monthRows] = await db.query(
-      `SELECT id, employee_id, attendance_date, check_in_at, check_out_at, is_late, attendance_status, admin_status_override, work_mode_snapshot
+      `SELECT id, employee_id, attendance_date, check_in_at, check_out_at, is_late, attendance_status, admin_status_override, work_mode_snapshot, permission_covers_arrival
        FROM attendance_records
        WHERE employee_id = ?
          AND attendance_date >= ?
@@ -1234,6 +1251,7 @@ async function checkIn(req, res) {
     if (!req.user || !req.user.id) return fail(res, 401, 'Unauthorized');
     const employeeId = req.user.id;
     const access = await attendanceAccess(req, employeeId, { requireLocation: true });
+    await ensurePermissionTimeColumns();
     const date = policy.todayIstDate();
     const at = policy.nowIstDateTime();
     const method = attendanceMethodForChannel(
@@ -1290,6 +1308,7 @@ async function checkIn(req, res) {
       );
     }
 
+    await require('../lib/attendancePermission').reconcileArrival(connection, employeeId, date, attendanceRules.shiftStart);
     const record = await getRecord(employeeId, date, connection);
     await connection.commit();
     if (existing && existing.admin_status_override) {
@@ -1340,6 +1359,7 @@ async function checkOut(req, res) {
       attendance_date: record.attendance_date,
       working_minutes: rawMinutes,
       is_late: record.is_late,
+      permission_covers_arrival: record.permission_covers_arrival,
       attendance_status: record.attendance_status
     }, rules);
 
@@ -1541,15 +1561,17 @@ async function heartbeat(req, res) {
       }
       // Hybrid checkout is controlled by its stop-tracking and Dashboard
       // checkout flow. It is never closed by a location heartbeat.
-      if ((mode === 'Office' || mode === 'Home') && !activeHybrid) {
+      if ((mode === 'Office' || mode === 'Home') && !activeHybrid && !activeBreaks.length) {
         const rules = mode === 'Hybrid' ? await locationPolicy.settingsFor(db, false, 'Office') : await locationPolicy.getCheckInPolicy(db, employeeId);
+        try { locationPolicy.validateFix(req.body || {}, rules.radiusMeters); }
+        catch (_) { return ok(res, { attendance_id: record.id, working_minutes: workingMinutes, radius_state: 'inaccurate_or_stale' }); }
         const center = mode === 'Hybrid' ? locationPolicy.coordinates(rules.office_latitude, rules.office_longitude) : rules.center;
         const radius = Number(mode === 'Hybrid'
           ? rules.officeRadiusMeters
           : rules.radiusMeters);
         const distance = locationPolicy.distanceMeters(center, { latitude, longitude });
         if (distance <= radius) {
-          await db.query("UPDATE hrms_attendance_radius_departures SET status='cancelled', last_seen_at=? WHERE attendance_id=? AND status='pending'", [policy.nowIstDateTime(), record.id]);
+          await db.query("UPDATE hrms_attendance_radius_departures SET status='cancelled', last_seen_at=? WHERE attendance_id=? AND status IN ('pending','auto_checked_out')", [policy.nowIstDateTime(), record.id]);
           radiusState = 'inside_radius';
         } else {
           const now = policy.nowIstDateTime();
@@ -1560,18 +1582,14 @@ async function heartbeat(req, res) {
             ? trackingSettings.homeOutsideRadiusGraceMinutes
             : trackingSettings.officeOutsideRadiusGraceMinutes;
           if (departure && policy.minutesBetween(sqlDateTime(departure.left_at), now) >= grace) {
-            const status = computeStatus({
-              check_in_at: record.check_in_at,
-              check_out_at: now,
-              working_minutes: rawMinutes,
-              is_late: record.is_late,
-              attendance_status: record.attendance_status,
-              attendance_date: record.attendance_date,
-            }, attendanceRules);
-            await db.query("UPDATE attendance_records SET check_out_at=?, working_minutes=?, attendance_status=?, session_status='completed' WHERE id=? AND check_out_at IS NULL", [now, workingMinutes, status, record.id]);
+            const leftAt = sqlDateTime(departure.left_at);
+            const departureMinutes = Math.max(0, policy.minutesBetween(sqlDateTime(record.check_in_at), leftAt) - completedBreakMinutes);
+            const departureStatus = computeStatus({ ...record, check_out_at: leftAt }, attendanceRules);
+            const [closed] = await db.query("UPDATE attendance_records SET check_out_at=?, working_minutes=?, attendance_status=?, session_status='completed' WHERE id=? AND check_out_at IS NULL", [leftAt, departureMinutes, departureStatus, record.id]);
+            if (!closed.affectedRows) return fail(res, 409, 'Already checked out today');
             await db.query("UPDATE hrms_attendance_radius_departures SET status='auto_checked_out' WHERE attendance_id=?", [record.id]);
             await db.query("UPDATE hrms_field_tracking_sessions SET is_active=0, stopped_at=? WHERE employee_user_id=? AND is_active=1", [now, employeeId]);
-            await db.query("INSERT INTO hrms_attendance_checkout_audit (attendance_id, employee_id, event_type, checkout_at, latitude, longitude, accuracy_meters, reason) VALUES (?, ?, 'outside_radius_auto_checkout', ?, ?, ?, ?, ?)", [record.id, employeeId, now, latitude, longitude, Number(req.body && req.body.accuracy) || null, `${mode} employee remained outside the approved radius for ${grace} minutes`]);
+            await db.query("INSERT INTO hrms_attendance_checkout_audit (attendance_id, employee_id, event_type, checkout_at, latitude, longitude, accuracy_meters, reason) VALUES (?, ?, 'outside_radius_auto_checkout', ?, ?, ?, ?, ?)", [record.id, employeeId, leftAt, latitude, longitude, Number(req.body && req.body.accuracy) || null, `${mode} employee remained outside the approved radius for ${grace} minutes`]);
             radiusState = 'auto_checked_out';
           } else radiusState = 'outside_radius_grace';
         }
@@ -1739,6 +1757,13 @@ async function reviewPermission(req, res) {
       [status, req.user.id, at, id]
     );
     if (!result.affectedRows) return fail(res, 404, 'Pending request not found');
+    if (status === 'approved') {
+      const [[request]] = await db.query('SELECT employee_id, request_type, request_date FROM attendance_permission_requests WHERE id = ?', [id]);
+      if (request && request.request_type === 'permission') {
+        const rules = await policy.getTimeSettings(db);
+        await require('../lib/attendancePermission').reconcileArrival(db, request.employee_id, sqlDate(request.request_date), rules.shiftStart);
+      }
+    }
     void (async () => {
       const [[row]] = await db.query('SELECT employee_id, request_type, request_date FROM attendance_permission_requests WHERE id = ? LIMIT 1', [id]);
       if (row) await attnNotify.notifyEmployeeById(row.employee_id, { senderName: 'Admin', message: `Your ${String(row.request_type).replace(/_/g, ' ')} request for ${sqlDate(row.request_date)} was ${status}.` });
@@ -1867,17 +1892,26 @@ async function listCorrectionRequests(req, res) {
 
 async function approveCorrectionRequest(req, res) {
   try {
+    await ensureAttendanceSafetyTables();
     const { id } = req.params;
     const [[req_row]] = await db.query('SELECT * FROM hrms_attendance_correction_requests WHERE id = ?', [id]);
     if (!req_row) return fail(res, 404, 'Correction request not found');
+    if (req_row.status !== 'pending') return fail(res, 409, 'Correction request has already been reviewed');
     if (req_row.request_type === 'checkout_correction') {
-      await db.query('UPDATE attendance_records SET check_out_at = NULL, working_minutes = 0 WHERE id = ?', [req_row.attendance_id]);
+      await db.query(`INSERT INTO hrms_attendance_radius_departures
+        (attendance_id, employee_id, location_type, left_at, last_seen_at, status)
+        VALUES (?, ?, 'Office', ?, ?, 'auto_checked_out')
+        ON DUPLICATE KEY UPDATE status='auto_checked_out'`,
+        [req_row.attendance_id, req_row.employee_id, policy.nowIstDateTime(), policy.nowIstDateTime()]);
+      await db.query("UPDATE attendance_records SET check_out_at = NULL, working_minutes = 0, session_status = 'active' WHERE id = ?", [req_row.attendance_id]);
+      await db.query("INSERT INTO hrms_attendance_checkout_audit (attendance_id, employee_id, event_type, reason) VALUES (?, ?, 'correction_approved', ?)", [req_row.attendance_id, req_row.employee_id, 'Checkout correction approved; session reopened']);
     } else {
       const [records] = await db.query('SELECT check_in_at, check_out_at, attendance_date FROM attendance_records WHERE id=?', [req_row.attendance_id]);
       const record = records[0];
       if (!record) return fail(res, 404, 'Attendance record not found');
       const checkIn = sqlDateTime(req_row.requested_check_in_at || record.check_in_at);
       const checkOut = sqlDateTime(req_row.requested_check_out_at || record.check_out_at);
+      if (checkIn && checkOut && checkOut < checkIn) return fail(res, 400, 'Check-out must not be before check-in');
       const rules = await policy.getTimeSettings(db);
       const status = computeStatus({
         check_in_at: checkIn, check_out_at: checkOut,

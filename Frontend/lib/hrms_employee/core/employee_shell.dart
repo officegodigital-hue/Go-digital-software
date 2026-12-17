@@ -89,6 +89,7 @@ class _EmployeeShellState extends State<EmployeeShell> {
         latitude: position.latitude,
         longitude: position.longitude,
         accuracy: position.accuracy,
+        capturedAt: position.timestamp,
       );
       if (!mounted) return;
       final radiusState = '${result['radius_state'] ?? ''}';

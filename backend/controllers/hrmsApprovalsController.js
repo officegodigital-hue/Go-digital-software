@@ -347,6 +347,10 @@ async function review(req, res) {
     if (!result.affectedRows) {
       return fail(res, 404, 'Pending request not found');
     }
+    if (status === 'approved' && request.request_type === 'permission') {
+      const rules = await policy.getTimeSettings(db);
+      await require('../lib/attendancePermission').reconcileArrival(db, request.employee_id, request.request_date, rules.shiftStart);
+    }
     if (status === 'approved' && request.request_type === 'wfh' && request.home_latitude != null) {
       await db.query(
         `INSERT INTO hrms_employee_home_locations

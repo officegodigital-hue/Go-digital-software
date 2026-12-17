@@ -1,6 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const policy = require('./attendancePolicy');
+
+test('approved morning permission covers arrival without hiding early exit', () => {
+  const rules = {shiftStart:'09:30:00', shiftEnd:'18:30:00', lateAfter:'10:00:00'};
+  const arrival = {attendanceDate:'2026-10-26', checkInAt:'2026-10-26 11:00:00'};
+  assert.equal(policy.displayStatus(arrival, rules), 'Late');
+  assert.equal(policy.displayStatus({...arrival, permissionCoversArrival:1}, rules), 'Present');
+  assert.equal(policy.displayStatus({...arrival, permissionCoversArrival:1, checkOutAt:'2026-10-26 17:00:00'}, rules), 'Early Exit');
+});
 const rules = {shiftStart:'09:30:00', shiftEnd:'18:30:00', lateAfter:'10:00:00', requiredWorkMinutes:540};
 const row = (start,end,extra={}) => ({attendanceDate:'2026-10-24',checkInAt:`2026-10-24 ${start}`,checkOutAt:end?`2026-10-24 ${end}`:null,...extra});
 

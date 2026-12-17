@@ -26,8 +26,7 @@ function sqlDateTime(value) {
  *
  * Handles the case when the employee's phone is closed (no live heartbeats):
  *  Rule 1 – Outside radius + grace passed → checkout at departure time.
- *  Rule 2 – No GPS ping for `no_gps_timeout_minutes` → checkout at last ping time.
- *           Paused during an active break.
+ * Missing GPS is not evidence that the employee left the location.
  */
 async function runAutoCheckout() {
   const today = attendancePolicy.todayIstDate();
@@ -38,7 +37,7 @@ async function runAutoCheckout() {
   // checked in on a previous calendar day and never checked out
   const [openSessions] = await db.query(
     `SELECT ar.id, ar.employee_id, ar.check_in_at,
-            ep.work_mode
+            COALESCE(ar.work_mode_snapshot, ep.work_mode) AS work_mode
      FROM attendance_records ar
      JOIN hrms_employee_profiles ep ON ep.employee_user_id = ar.employee_id
      WHERE EXISTS (SELECT 1 FROM employee_users u WHERE u.id=ar.employee_id AND u.is_active=1)
@@ -58,18 +57,24 @@ async function runAutoCheckout() {
     if (!['Office', 'Home'].includes(mode)) continue;
 
     const grace = configuredNumber(mode === 'Home' ? settings.home_outside_radius_grace_minutes : settings.office_outside_radius_grace_minutes, mode + ' checkout grace');
-    const noGpsMins = configuredNumber(mode === 'Home' ? settings.home_no_gps_timeout_minutes : settings.office_no_gps_timeout_minutes, mode + ' no-GPS timeout');
 
     // ── Rule 1: out of radius + grace expired ─────────────────────────────────
     const [[departure]] = await db.query(
-      `SELECT left_at FROM hrms_attendance_radius_departures
+      `SELECT left_at, last_seen_at FROM hrms_attendance_radius_departures
        WHERE attendance_id = ? AND status = 'pending'
        LIMIT 1`,
       [session.id]
     );
+    const [[activeBreak]] = await db.query(
+      `SELECT id FROM attendance_breaks WHERE attendance_id = ? AND status = 'active' LIMIT 1`,
+      [session.id]
+    );
+    if (activeBreak) continue;
     if (departure) {
       const minsOut = attendancePolicy.minutesBetween(sqlDateTime(departure.left_at), now);
       if (minsOut >= grace) {
+        // A stale departure alone cannot prove that the employee stayed outside.
+        if (!departure.last_seen_at || attendancePolicy.minutesBetween(sqlDateTime(departure.last_seen_at), now) > 2) continue;
         await _doCheckout(
           session,
           sqlDateTime(departure.left_at), // checkout at departure time
@@ -81,38 +86,6 @@ async function runAutoCheckout() {
       }
     }
 
-    // ── Rule 2: no GPS for too long ───────────────────────────────────────────
-    // Pause during active break
-    const [[activeBreak]] = await db.query(
-      `SELECT id FROM attendance_breaks
-       WHERE attendance_id = ? AND status = 'active'
-       LIMIT 1`,
-      [session.id]
-    );
-    if (activeBreak) continue;
-
-    // Only consider pings received AFTER today's check-in — never historical ones
-    const [[lastPing]] = await db.query(
-      `SELECT recorded_at FROM hrms_location_pings
-       WHERE employee_user_id = ?
-         AND recorded_at >= ?
-       ORDER BY recorded_at DESC
-       LIMIT 1`,
-      [session.employee_id, sqlDateTime(session.check_in_at)]
-    );
-    // No ping since check-in yet — employee just started, skip (do not penalise)
-    if (!lastPing) continue;
-
-    const minsSincePing = attendancePolicy.minutesBetween(sqlDateTime(lastPing.recorded_at), now);
-    if (minsSincePing >= noGpsMins) {
-      await _doCheckout(
-        session,
-        sqlDateTime(lastPing.recorded_at), // checkout at last known ping time
-        'no_gps_auto_checkout',
-        `No GPS update for ${Math.round(minsSincePing)} minutes (threshold: ${noGpsMins} min)`
-      );
-      checked++;
-    }
   }
 
   return { checked, today };
@@ -130,12 +103,13 @@ async function _doCheckout(session, checkoutAt, eventType, reason, auditAt = che
   const breakMins = Number(breakRow && breakRow.total) || 0;
   const workingMinutes = Math.max(0, rawMinutes - breakMins);
 
-  await db.query(
+  const [updated] = await db.query(
     `UPDATE attendance_records
      SET check_out_at = ?, working_minutes = ?, session_status = 'completed'
      WHERE id = ? AND check_out_at IS NULL`,
     [checkoutAt, workingMinutes, session.id]
   );
+  if (!updated.affectedRows) return;
   await db.query(
     `UPDATE hrms_attendance_radius_departures
      SET status = 'auto_checked_out'
