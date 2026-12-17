@@ -70,12 +70,12 @@ async function replaceStoredDraftImages(connection, draftId, images) {
         (draft_id, original_filename, mime_type, image_data, provider_name,
          report_slot, image_metadata, source_type, ocr_status)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'draft_payload', 'completed')`,
-      [draftId, image.filename, image.mimeType, Buffer.alloc(0), image.provider,
+      [draftId, image.filename, image.mimeType, image.bytes.subarray(0, IMAGE_CHUNK_BYTES), image.provider,
         image.slot, metadata],
     );
     // Each SQL command remains safely below a stock MariaDB packet limit,
     // while LONGBLOB keeps the product free of an artificial image-size cap.
-    for (let offset = 0; offset < image.bytes.length; offset += IMAGE_CHUNK_BYTES) {
+    for (let offset = IMAGE_CHUNK_BYTES; offset < image.bytes.length; offset += IMAGE_CHUNK_BYTES) {
       await connection.query(
         'UPDATE report_workflow_screenshots SET image_data = CONCAT(image_data, ?) WHERE id = ? AND draft_id = ?',
         [image.bytes.subarray(offset, offset + IMAGE_CHUNK_BYTES), insert.insertId, draftId],
@@ -100,10 +100,10 @@ async function appendStoredDraftImage(connection, draftId, image) {
       (draft_id, original_filename, mime_type, image_data, provider_name,
        report_slot, image_metadata, source_type, ocr_status)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'draft_payload', 'completed')`,
-    [draftId, image.filename, image.mimeType, Buffer.alloc(0), image.provider,
+    [draftId, image.filename, image.mimeType, image.bytes.subarray(0, IMAGE_CHUNK_BYTES), image.provider,
       image.slot || null, metadata],
   );
-  for (let offset = 0; offset < image.bytes.length; offset += IMAGE_CHUNK_BYTES) {
+  for (let offset = IMAGE_CHUNK_BYTES; offset < image.bytes.length; offset += IMAGE_CHUNK_BYTES) {
     await connection.query(
       'UPDATE report_workflow_screenshots SET image_data = CONCAT(image_data, ?) WHERE id = ? AND draft_id = ?',
       [image.bytes.subarray(offset, offset + IMAGE_CHUNK_BYTES), insert.insertId, draftId],

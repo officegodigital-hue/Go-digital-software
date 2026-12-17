@@ -355,3 +355,15 @@ test('approving current content locks the draft and enables the saved report dow
   await h.controller.previewSubmission({ user: administrator, params: { id: 31, format: 'pptx' } }, download);
   assert.equal(download.statusCode, 200);
 });
+
+test('unchanged draft autosave keeps its revision without writing the draft again', async () => {
+  const payload = report({ templateId: 1, clientId: 3 });
+  const h = harness({ draft: { report_data: Buffer.from(JSON.stringify(payload)), data_version: 5 } });
+  const res = response();
+  await h.workflow.saveDraftData({
+    user: employee, params: { draftId: 8 },
+    body: { reportData: payload, preserveSavedImages: true },
+  }, res);
+  assert.equal(res.body.dataVersion, 5);
+  assert.equal(h.statements.some(({ sql }) => /^UPDATE report_workflow_drafts SET report_data/.test(sql)), false);
+});

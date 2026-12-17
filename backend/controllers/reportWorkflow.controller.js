@@ -351,13 +351,20 @@ async function saveDraftData(req, res) {
     const payload = Buffer.from(JSON.stringify(savedReportData));
     const digest = createHash('sha256').update(payload).digest('hex');
     const pending = submissions.filter((row) => row.status === 'pending');
-    await connection.query(
-      `UPDATE report_workflow_drafts
-       SET report_data = ?, status = ?, data_version = data_version + 1,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      [payload, pending.length ? 'pending' : lockedDraft.status, draft.id],
-    );
+    const nextStatus = pending.length ? 'pending' : lockedDraft.status;
+    const imagesReplaced = !preserveSavedImages && embeddedImages.hasImageCollection;
+    const previousPayload = lockedDraft.report_data == null ? null : Buffer.from(lockedDraft.report_data);
+    const draftChanged = imagesReplaced || nextStatus !== lockedDraft.status
+      || !previousPayload || !previousPayload.equals(payload);
+    if (draftChanged) {
+      await connection.query(
+        `UPDATE report_workflow_drafts
+         SET report_data = ?, status = ?, data_version = data_version + 1,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [payload, nextStatus, draft.id],
+      );
+    }
     for (const submission of pending) {
       await connection.query(
         `UPDATE report_submissions SET payload = ?, content_version = content_version + 1
@@ -369,7 +376,7 @@ async function saveDraftData(req, res) {
     return res.json({
       success: true,
       status: pending.length ? 'pending' : lockedDraft.status,
-      dataVersion: currentVersion + 1,
+      dataVersion: currentVersion + (draftChanged ? 1 : 0),
       merged,
     });
   } catch (error) {
