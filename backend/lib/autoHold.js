@@ -112,6 +112,10 @@ async function holdRunning(connection, running, reason, employeeName) {
 
   for (const sheet of running.sheets) {
     const ids = sheet.rows.map((r) => r.id);
+    await connection.query(`INSERT INTO content_calendar_work_sessions
+      (calendar_row_id, employee_id, started_at, ended_at)
+      SELECT id, cc_prepared_by_id, cc_started_at, NOW() FROM content_calendar
+      WHERE id IN (?) AND cc_started_at IS NOT NULL AND cc_prepared_by_id IS NOT NULL`, [ids]);
     // Bank the running time on whichever row holds the timer.
     await connection.query(
       `UPDATE content_calendar

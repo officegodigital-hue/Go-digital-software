@@ -4,6 +4,7 @@ const router  = express.Router();
 const { logAssignmentEvent } = require('../lib/assignmentEvents');
 const db      = require('../config/db');
 const { createNotification } = require('./notifications');
+const assignmentVisibility = require('../lib/assignmentVisibility');
 
 
 // const formatDate = (date) => {
@@ -68,7 +69,8 @@ const ROLE_FIELDS = [
 router.get('/', async (req, res) => {
   try {
     const [rows] = await db.query(`SELECT * FROM task_assignments ORDER BY created_at DESC`);
-    return res.json({ success: true, data: rows });
+    const hidden = await assignmentVisibility.loadInactive(db);
+    return res.json({ success: true, data: rows.map(row => assignmentVisibility.project(row, hidden)) });
   } catch (err) {
     console.error('GET /tasks ERROR:', err.message);
     return res.status(500).json({ success: false, message: err.message });
@@ -146,6 +148,7 @@ case 'website_designer_task':
 FROM task_assignments
 WHERE ${employeeColumn}=?
   AND is_assigned = 1
+  AND EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=1 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(${employeeColumn})))
 ORDER BY created_at DESC
       `,
       [employeeName]
@@ -303,6 +306,7 @@ router.put('/:id', async (req, res) => {
     }
 
     const existing = existingRows[0];
+    const hidden = await assignmentVisibility.loadInactive(db);
 
     const keepExisting = (newValue, oldValue) => {
     //   if (
@@ -341,28 +345,28 @@ router.put('/:id', async (req, res) => {
     const clientName = keepExisting(req.body.clientName, existing.client_name);
     const deliverables = keepExisting(req.body.deliverables, existing.deliverables);
 
-    const adsHandling = keepExisting(req.body.adsHandling, existing.ads_handling);
+    const adsHandling = assignmentVisibility.mergeCell(req.body.adsHandling, existing.ads_handling, hidden);
     const adsPlatform = keepExisting(req.body.adsPlatform, existing.ads_platform);
 
-    const pageHandling = keepExisting(req.body.pageHandling, existing.page_handling);
+    const pageHandling = assignmentVisibility.mergeCell(req.body.pageHandling, existing.page_handling, hidden);
     const pagesPlatform = keepExisting(req.body.pagesPlatform, existing.pages_platform);
 
-    const designer = keepExisting(req.body.designer, existing.designer);
+    const designer = assignmentVisibility.mergeCell(req.body.designer, existing.designer, hidden);
     const designerTasks = keepExisting(req.body.designerTasks, existing.designer_tasks);
 
-    const videographer = keepExisting(req.body.videographer, existing.videographer);
+    const videographer = assignmentVisibility.mergeCell(req.body.videographer, existing.videographer, hidden);
     const videographerTasks = keepExisting(req.body.videographerTasks, existing.videographer_tasks);
 
-    const videoEditor = keepExisting(req.body.videoEditor, existing.video_editor);
+    const videoEditor = assignmentVisibility.mergeCell(req.body.videoEditor, existing.video_editor, hidden);
     const videoEditorTask = keepExisting(req.body.videoEditorTask, existing.video_editor_task);
 
-    const uiUxDesigner = keepExisting(req.body.uiUxDesigner, existing.ui_ux_designer);
+    const uiUxDesigner = assignmentVisibility.mergeCell(req.body.uiUxDesigner, existing.ui_ux_designer, hidden);
     const uiUxTasks = keepExisting(req.body.uiUxTasks, existing.ui_ux_tasks);
 
-    const developer = keepExisting(req.body.developer, existing.developer);
+    const developer = assignmentVisibility.mergeCell(req.body.developer, existing.developer, hidden);
     const developerTasks = keepExisting(req.body.developerTasks, existing.developer_tasks);
 
-    const websiteDesigner = keepExisting(req.body.websiteDesigner, existing.website_designer);
+    const websiteDesigner = assignmentVisibility.mergeCell(req.body.websiteDesigner, existing.website_designer, hidden);
     const websiteDesignerTasks = keepExisting(req.body.websiteDesignerTasks, existing.website_designer_tasks);
 
     const deadline = keepExistingDate(req.body.deadline, existing.deadline); // 👈 Deadline formatted datetime
@@ -459,17 +463,17 @@ router.put('/:id', async (req, res) => {
     );
     let moved = 0;
     for (const [roleKey, oldCell, newCell, taskText] of roleTaskPairs) {
-      const newPeople = peopleIn(newCell);
+      const newPeople = peopleIn(assignmentVisibility.visibleCell(newCell, hidden));
       if (newPeople.length !== 1) continue; // only a clear one-person change
       const name = newPeople[0];
-      const oldKeys = new Set(peopleIn(oldCell).map(personKey));
+      const oldKeys = new Set(peopleIn(assignmentVisibility.visibleCell(oldCell, hidden)).map(personKey));
       if (oldKeys.has(personKey(name)) && oldKeys.size === 1) continue; // unchanged
       // Dashboard "New Clients": this client is new for the person taking over.
       logAssignmentEvent({
         employee: name,
         client: clientName,
         kind: oldKeys.size ? 'REASSIGNED' : 'ASSIGNED',
-        from: peopleIn(oldCell).join(', '),
+        from: peopleIn(assignmentVisibility.visibleCell(oldCell, hidden)).join(', '),
         by: req.user?.fullName || 'Admin',
         assignmentId: Number(req.params.id),
         deliverable: String(taskText || '').slice(0, 255),
@@ -483,7 +487,7 @@ router.put('/:id', async (req, res) => {
       const ids = lists
         .filter((l) => taskNames.has(String(l.deliverables || '').trim().toLowerCase()))
         // the old person's list (or a list with no owner yet)
-        .filter((l) => !l.employee_name || !oldKeys.size || oldKeys.has(personKey(l.employee_name)))
+        .filter((l) => !hidden.has(personKey(l.employee_name)) && (!l.employee_name || !oldKeys.size || oldKeys.has(personKey(l.employee_name))))
         .map((l) => l.id);
       if (ids.length) {
         await db.query(
@@ -511,6 +515,9 @@ router.put('/:id', async (req, res) => {
           console.warn('PUT /tasks/:id: handed-off rows not updated:', e.message);
         }
       }
+      // A legacy role may still contain inactive owners. Do not rewrite their
+      // calendar history as a side effect of editing a visible assignment.
+      if (peopleIn(oldCell).some(person => hidden.has(personKey(person)))) continue;
       try {
         // Content Calendar rows of this role show the new person
         // (rows a handler reassigned / emergency-moved keep their person).
@@ -569,7 +576,8 @@ router.patch('/:id/assign', async (req, res) => {
     if (existingRows.length === 0) {
       return res.status(404).json({ success: false, message: 'Task not found' });
     }
-    const task = existingRows[0];
+    const hidden = await assignmentVisibility.loadInactive(db);
+    const task = assignmentVisibility.project(existingRows[0], hidden);
 
     // 2. is_assigned status-ah database-la update pannunga
     const [result] = await db.query(
@@ -595,8 +603,9 @@ router.patch('/:id/assign', async (req, res) => {
         {  employeeName: task.website_designer,  tasks: task.website_designer_tasks},
       ];
 
-      for (const { employeeName, tasks } of assignments) {
-        if (employeeName && employeeName.trim() !== '' && employeeName.toUpperCase() !== 'NONE') {
+      for (const { employeeName: names, tasks } of assignments) {
+        for (const employeeName of assignmentVisibility.people(names)) {
+        if (employeeName.toUpperCase() !== 'NONE') {
           try {
             await createNotification({
               senderName: assignedByName,
@@ -615,6 +624,7 @@ router.patch('/:id/assign', async (req, res) => {
           } catch (notifyErr) {
             console.error('⚠️ task-assign notification failed:', notifyErr.message);
           }
+        }
         }
       }
     }

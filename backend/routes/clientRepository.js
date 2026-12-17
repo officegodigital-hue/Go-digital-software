@@ -291,7 +291,7 @@ router.put('/permissions/user/:id', requireAdmin, async (req, res, next) => {
 router.get('/downloads', requirePermission('can_download'), async (req, res, next) => {
   try {
     const employeeFilter = isAdmin(req) ? '' : 'WHERE d.employee_id=?';
-    const [rows] = await db.query(`SELECT d.id,d.downloaded_at AS created_at,a.name AS asset_name,a.file_name,a.type AS asset_type,a.section,c.name AS company_name,e.full_name AS user_name,e.email AS user_email FROM asset_downloads d JOIN assets a ON a.id=d.asset_id JOIN companies c ON c.id=a.company_id JOIN employee_users e ON e.id=d.employee_id ${employeeFilter} ORDER BY d.downloaded_at DESC`, isAdmin(req) ? [] : [req.user.id]);
+    const [rows] = await db.query(`SELECT d.id,d.downloaded_at AS created_at,a.name AS asset_name,a.file_name,a.type AS asset_type,a.section,c.name AS company_name,e.full_name AS user_name,e.email AS user_email FROM asset_downloads d JOIN assets a ON a.id=d.asset_id JOIN companies c ON c.id=a.company_id JOIN employee_users e ON e.id=d.employee_id AND e.is_active=1 ${employeeFilter} ORDER BY d.downloaded_at DESC`, isAdmin(req) ? [] : [req.user.id]);
     res.json({ success: true, data: rows });
   } catch (error) { next(error); }
 });

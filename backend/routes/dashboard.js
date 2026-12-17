@@ -599,6 +599,7 @@ router.get('/employee-status', async (req, res) => {
         FROM clients 
         WHERE is_active = 1
       )
+        AND EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=1 AND (u.id=tl.employee_id OR (tl.employee_id IS NULL AND LOWER(TRIM(u.full_name))=LOWER(TRIM(tl.employee_name)))))
       ORDER BY tl.submission_date ASC
     `);
 
@@ -660,8 +661,8 @@ router.get('/recent-notifications/:employeeName', async (req, res) => {
         is_seen,
         created_at
       FROM notifications
-      WHERE sender_name = ?
-         OR recipient_name = ?
+      WHERE (sender_name = ? OR recipient_name = ?)
+        AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND (LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.sender_name)) OR LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.recipient_name))))
       ORDER BY created_at DESC
       LIMIT 3
       `,
@@ -750,6 +751,7 @@ router.get("/admin-notifications", async (req, res) => {
              is_seen,
              created_at
       FROM notifications
+      WHERE NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND (LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.sender_name)) OR LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.recipient_name))))
       ORDER BY created_at DESC
       LIMIT 4
   `);

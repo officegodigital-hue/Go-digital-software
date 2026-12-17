@@ -886,6 +886,11 @@ async function changeCalendarStatus(req, res, nextStatus) {
       return res.status(409).json({ success: false, message: 'Only the owning handler can hold or complete an in-progress row' });
     }
 
+    if (nextStatus !== 'IN PROGRESS' && row.cc_started_at) {
+      await connection.query(`INSERT INTO content_calendar_work_sessions
+        (calendar_row_id, employee_id, started_at, ended_at) VALUES (?, ?, ?, NOW())`,
+        [id, employeeId, row.cc_started_at]);
+    }
     if (nextStatus === 'IN PROGRESS') {
       // Anything else running (task or category) is held — reason required.
       await autoHoldForEmployee(
@@ -1057,6 +1062,12 @@ async function changeCalendarSheetStatus(req, res, nextStatus) {
     const groupWhere = `source_assignment_id = ? AND source_role = ?
       AND source_task_index = ? AND source_active = 1`;
     const groupParams = [assignmentId, sourceRole, taskIndex];
+
+    if (nextStatus !== 'IN PROGRESS' && leader.cc_started_at) {
+      await connection.query(`INSERT INTO content_calendar_work_sessions
+        (calendar_row_id, employee_id, started_at, ended_at) VALUES (?, ?, ?, NOW())`,
+        [leader.id, employeeId, leader.cc_started_at]);
+    }
 
     if (nextStatus === 'IN PROGRESS') {
 
@@ -1410,8 +1421,15 @@ async function shareSheetRoute(req, res) {
     const handlerId = numericId(req.user.id);
     const handlerName = String(req.user.fullName || '').trim();
     if (rows.some((row) => !isPreparedBy(row, handlerId, handlerName))) {
-      await connection.rollback();
-      return res.status(403).json({ success: false, message: 'Only the handler who prepared every row can share this sheet' });
+      const [[assignment]] = await connection.query('SELECT page_handling, ads_handling FROM task_assignments WHERE id=?', [assignmentId]);
+      const key = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+      const assigned = [assignment?.page_handling, assignment?.ads_handling]
+        .flatMap(value => String(value || '').split(/,|&|\/|\band\b/i))
+        .some(value => key(value) && key(value) === key(handlerName));
+      if (!assigned) {
+        await connection.rollback();
+        return res.status(403).json({ success: false, message: 'Only an assigned Page or Ads Handler can share this sheet' });
+      }
     }
     const employeeId = numericId(rows[0].assigned_to_id);
     const employeeName = String(rows[0].assigned_to_name || '').trim();

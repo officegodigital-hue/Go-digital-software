@@ -79,7 +79,7 @@ function toUi(row) {
 async function summary(req, res) {
   try {
     const [rows] = await db.query(
-      "SELECT COUNT(*) AS total, SUM(employment_status = 'Active') AS active, SUM(employment_status = 'On Leave') AS onLeave, SUM(employment_status = 'Inactive') AS inactive FROM hrms_employee_profiles"
+      "SELECT COUNT(*) AS total, SUM(employment_status = 'Active') AS active, SUM(employment_status = 'On Leave') AS onLeave, SUM(employment_status = 'Inactive') AS inactive FROM hrms_employee_profiles WHERE EXISTS (SELECT 1 FROM employee_users u WHERE u.id=hrms_employee_profiles.employee_user_id AND u.is_active=1)"
     );
     const row = rows[0];
     return ok(res, {
@@ -101,7 +101,7 @@ async function list(req, res) {
     const workMode = String(req.query.workMode || req.query.work_mode || '').trim();
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = Math.min(1000, Math.max(1, Number(req.query.limit || 6)));
-    const where = [];
+    const where = ['EXISTS (SELECT 1 FROM employee_users u WHERE u.id=hrms_employee_profiles.employee_user_id AND u.is_active=1)'];
     const params = [];
 
     if (search) {
@@ -133,7 +133,7 @@ async function list(req, res) {
       'SELECT * FROM hrms_employee_profiles ' + clause + ' ORDER BY full_name ASC LIMIT ? OFFSET ?',
       params.concat([limit, offset])
     );
-    const [allRows] = await db.query('SELECT employment_status FROM hrms_employee_profiles');
+    const [allRows] = await db.query('SELECT employment_status FROM hrms_employee_profiles WHERE EXISTS (SELECT 1 FROM employee_users u WHERE u.id=hrms_employee_profiles.employee_user_id AND u.is_active=1)');
     // Roles are managed in the main admin area while older HRMS records keep
     // their designation in `department`.  Combining both sources keeps this
     // filter current as soon as an admin creates a role or employee.
@@ -263,7 +263,7 @@ async function remove(req, res) {
 
 async function exportCsv(req, res) {
   try {
-    const [rows] = await db.query('SELECT * FROM hrms_employee_profiles ORDER BY full_name ASC');
+    const [rows] = await db.query('SELECT * FROM hrms_employee_profiles WHERE EXISTS (SELECT 1 FROM employee_users u WHERE u.id=hrms_employee_profiles.employee_user_id AND u.is_active=1) ORDER BY full_name ASC');
     const lines = ['Employee,Employee ID,Department,Work Mode,Monthly Salary,Status'];
     rows.forEach(function (row) {
       const item = toUi(row);

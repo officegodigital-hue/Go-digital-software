@@ -212,7 +212,7 @@ async function compensationList(req, res) {
   try {
     await ensureCompensationTable();
     const employeeId = Number(req.query.employeeUserId || 0);
-    const [rows] = await db.query(`SELECT id, employee_user_id, monthly_salary, effective_from, created_at FROM hrms_employee_compensation ${employeeId ? 'WHERE employee_user_id = ?' : ''} ORDER BY employee_user_id, effective_from DESC`, employeeId ? [employeeId] : []);
+    const [rows] = await db.query(`SELECT c.id, c.employee_user_id, c.monthly_salary, c.effective_from, c.created_at FROM hrms_employee_compensation c JOIN employee_users u ON u.id=c.employee_user_id AND u.is_active=1 ${employeeId ? 'WHERE c.employee_user_id = ?' : ''} ORDER BY c.employee_user_id, c.effective_from DESC`, employeeId ? [employeeId] : []);
     return ok(res, rows);
   } catch (error) { return fail(res, 500, error.message); }
 }

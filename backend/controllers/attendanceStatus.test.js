@@ -11,6 +11,7 @@ function correctionController(query) {
     require: path => {
       if (path === '../config/db') return {query};
       if (path === '../lib/attendancePolicy') return policy;
+      if (path === '../lib/attendanceNotify') return {notifyEmployeeById: async () => {}};
       return {};
     },
   });

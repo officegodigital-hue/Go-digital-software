@@ -456,6 +456,41 @@ class _AdminLayoutState extends State<AdminLayout>
         'route': '/admin',
       },
       {
+        'icon': Icons.assignment_outlined,
+        'title': 'Tasks Assign',
+        'route': '/tasks',
+      },
+      {
+        'icon': Icons.assignment_outlined,
+        'title': 'Daily Task Completion',
+        'route': '/daily-planner',
+      },
+      {
+        'icon': Icons.workspaces_rounded,
+        'title': 'Employee Workspace',
+        'route': '/admin-workspace',
+      },
+      {
+        'icon': Icons.terminal_rounded,
+        'title': 'Software Workspace',
+        'route': '/tech-projects',
+      },
+      {
+        'icon': Icons.people_outline_rounded,
+        'title': 'Employee Status',
+        'route': '/employee-status',
+      },
+      {
+        'icon': Icons.show_chart_rounded,
+        'title': 'Performance',
+        'route': '/performance',
+      },
+      {
+        'icon': Icons.chat_bubble_rounded,
+        'title': 'Chat',
+        'route': '/notifications',
+      },
+      {
         'icon': Icons.person_add_alt_1_rounded,
         'title': 'Client Onboarding',
         'route': '/client-history',
@@ -480,7 +515,6 @@ class _AdminLayoutState extends State<AdminLayout>
         'title': 'Quotations',
         'route': '/quotations',
       },
-
       {
         'icon': Icons.receipt_long_outlined,
         'title': 'Invoice',
@@ -492,32 +526,6 @@ class _AdminLayoutState extends State<AdminLayout>
         'route': '/software-invoices',
       },
       {
-        'icon': Icons.assignment_outlined,
-        'title': 'Tasks Assign',
-        'route': '/tasks',
-      },
-      {
-        'icon': Icons.assignment_outlined,
-        'title': 'Daily Planner',
-        'route': '/daily-planner',
-      },
-      {
-        'icon': Icons.people_outline_rounded,
-        'title': 'Employee Status',
-        'route': '/employee-status',
-      },
-
-      {
-        'icon': Icons.chat_bubble_rounded,
-        'title': 'Chat',
-        'route': '/notifications',
-      },
-      {
-        'icon': Icons.show_chart_rounded,
-        'title': 'Performance',
-        'route': '/performance',
-      },
-      {
         'icon': Icons.admin_panel_settings_outlined,
         'title': 'Employee Management',
         'route': '/admin-panel',
@@ -527,24 +535,11 @@ class _AdminLayoutState extends State<AdminLayout>
         'title': 'Time Manager',
         'route': '/time-manager',
       },
-      // Every client, every employee's tasks (live), Content Calendar,
-      // Task Review, Live Tracking, Team Chat and the Pending (late) list.
-      {
-        'icon': Icons.workspaces_rounded,
-        'title': 'Employee Workspace',
-        'route': '/admin-workspace',
-      },
-            {
-        'icon': Icons.terminal_rounded,
-        'title': 'Tech Projects',
-        'route': '/tech-projects',
-      },
       {
         'icon': Icons.timer_outlined,
         'title': 'Task Deadline Rules',
         'route': '/task-deadline-rules',
       },
-      // admin_layout.dart-il ulla allNavItems list-kkul intha item-ai serthukollavum:
       {
         'icon': Icons.campaign_rounded,
         'title': 'Broadcast Master',
@@ -570,12 +565,14 @@ class _AdminLayoutState extends State<AdminLayout>
       builder: (context, constraints) {
         final bool isDesktop = constraints.maxWidth >= 900;
         final bool isSmallMobile = constraints.maxWidth < 450;
+        final bool compactSidebar = isDesktop &&
+            (constraints.maxWidth < 1440 || constraints.maxHeight < 800);
 
         // ðŸŸ¢ Sidebar with Bottom-to-Top Gradient & Animated Floating Bubbles
         final Widget sidebarWidget = AnimatedContainer(
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeInOut,
-          width: _isSidebarCollapsed ? 76 : 252,
+          width: _isSidebarCollapsed ? 76 : (compactSidebar ? 220 : 252),
           child: AnimatedBuilder(
             animation: _bubbleController,
             builder: (context, child) {
@@ -647,7 +644,7 @@ class _AdminLayoutState extends State<AdminLayout>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Container(
-                            height: 68,
+                            height: compactSidebar ? 56 : 68,
                             width: double.infinity,
                             padding: EdgeInsets.symmetric(
                               horizontal: _isSidebarCollapsed ? 12 : 16,
@@ -712,6 +709,7 @@ class _AdminLayoutState extends State<AdminLayout>
                                     item['title'] as String,
                                     item['route'] as String,
                                     context,
+                                    compact: compactSidebar,
                                   );
                                 }).toList(),
                               ),
@@ -1301,11 +1299,12 @@ class _AdminLayoutState extends State<AdminLayout>
     IconData icon,
     String title,
     String route,
-    BuildContext context,
-  ) {
+    BuildContext context, {
+    bool compact = false,
+  }) {
     final bool isActive = widget.currentRoute == route;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      padding: EdgeInsets.symmetric(horizontal: 10, vertical: compact ? 1 : 3),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -1323,7 +1322,7 @@ class _AdminLayoutState extends State<AdminLayout>
             duration: const Duration(milliseconds: 200),
             padding: EdgeInsets.symmetric(
               horizontal: _isSidebarCollapsed ? 16 : 12,
-              vertical: 11,
+              vertical: compact ? 7 : 11,
             ),
             decoration: BoxDecoration(
               color: isActive ? Colors.white : Colors.transparent,

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 let fixture;
 const query = async (sql, params) => {
   if (/hrms_payroll_policy/.test(sql)) return [[{ weekly_off_days: '[0]', deduct_explicit_absence: 1, missing_attendance_is_absent: 1 }]];
-  if (/FROM hrms_employee_profiles p JOIN employee_users/.test(sql)) return [[fixture.profile]];
+  if (/FROM hrms_employee_profiles p JOIN employee_users/.test(sql)) return [[...(sql.includes('AND u.is_active=1') && !fixture.profile.is_active ? [] : [fixture.profile])]];
   if (/FROM employee_employment_periods/.test(sql)) return [fixture.periods];
   if (/FROM hrms_employee_compensation/.test(sql)) return [fixture.compensations || [{profile_id:1,employee_user_id:7,monthly_salary:27000}]];
   if (/FROM attendance_records/.test(sql)) return [fixture.attendance || []];
@@ -60,6 +60,13 @@ test('inactive employees disappear from later recurring cycles but retain saved 
   reset(); assert.deepEqual(await calculate(2026,11),[]);
   fixture.saved={id:88,profile_id:1,employee_user_id:7,status:'paid',monthly_salary:27000,working_days:25,net_pay:27000};
   assert.equal((await calculate(2026,11))[0].id,88);
+});
+test('active-only payroll views hide inactive staff while settlement calculations retain them', async () => {
+  reset();
+  assert.equal((await calculate()).length, 1);
+  assert.equal((await computeRows(2026, 10, '2026-12-01', {skipSetup:true, activeOnly:true})).length, 0);
+  fixture.profile.is_active = 1;
+  assert.equal((await computeRows(2026, 10, '2026-12-01', {skipSetup:true, activeOnly:true})).length, 1);
 });
 test('unknown legacy exit dates block automatic payment', async () => {
   reset(); fixture.periods=[];

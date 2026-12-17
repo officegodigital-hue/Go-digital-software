@@ -9,7 +9,7 @@ const handle = fn => [authenticateToken, requireAdmin, async (req, res) => {
   try { await lifecycle.ensureLifecycle(); res.json({ success: true, data: await fn(req) }); }
   catch (error) { res.status(error.status || 500).json({ success: false, message: error.message, data: error.data }); }
 }];
-router.get('/records', handle(async () => ({ items: await require('../lib/employeeRecords').listEmployeeRecords(db) })));
+router.get('/records', handle(async req => ({ items: await require('../lib/employeeRecords').listEmployeeRecords(db, { activeOnly: req.query.activeOnly === 'true' }) })));
 router.post('/:id/exit-preview', handle(req => lifecycle.preview(Number(req.params.id), req.body)));
 router.post('/:id/exit', handle(req => lifecycle.deactivate(Number(req.params.id), req.body, req.user.id, req.app.get('io'))));
 router.post('/:id/reactivate', handle(req => lifecycle.reactivate(Number(req.params.id), req.body, req.user.id)));

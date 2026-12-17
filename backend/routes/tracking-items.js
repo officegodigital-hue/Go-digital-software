@@ -1423,6 +1423,7 @@ router.get('/history/:employeeName', async (req, res) => {
       FROM time_tracking_task_items tti
       INNER JOIN task_list tl ON tl.id = tti.task_list_id
       WHERE tl.employee_name = ?
+        AND EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=1 AND (u.id=tl.employee_id OR (tl.employee_id IS NULL AND LOWER(TRIM(u.full_name))=LOWER(TRIM(tl.employee_name)))))
         AND UPPER(tti.status) IN ('COMPLETED', 'REJECTED')
       ORDER BY tti.id DESC
       `,

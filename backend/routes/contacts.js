@@ -12,7 +12,7 @@ router.get('/phone', authenticateToken, async (req, res) => {
 
     // Employees first (they have mobile + phone_number), then admins in users.
     const [emp] = await db.query(
-      "SELECT COALESCE(NULLIF(mobile, ''), NULLIF(phone_number, '')) AS phone FROM employee_users WHERE full_name = ? LIMIT 1",
+      "SELECT COALESCE(NULLIF(mobile, ''), NULLIF(phone_number, '')) AS phone FROM employee_users WHERE full_name = ? AND is_active=1 LIMIT 1",
       [name],
     );
     let phone = emp[0]?.phone || null;

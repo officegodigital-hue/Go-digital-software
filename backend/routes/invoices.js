@@ -1085,7 +1085,7 @@ router.get(
         FROM invoices i
 
         LEFT JOIN employee_users eu
-          ON i.created_by = eu.id
+          ON i.created_by = eu.id AND eu.is_active=1
 
         LEFT JOIN clients c 
           ON TRIM(LOWER(i.client_name)) = TRIM(LOWER(c.company_name)) 
@@ -1293,10 +1293,10 @@ router.get(
         FROM invoices i
 
         LEFT JOIN employee_users eu
-          ON i.created_by = eu.id
+          ON i.created_by = eu.id AND eu.is_active=1
 
         LEFT JOIN employee_users assignee
-          ON i.assigned_to = assignee.id
+          ON i.assigned_to = assignee.id AND assignee.is_active=1
 
         LEFT JOIN clients c 
           ON TRIM(LOWER(i.client_name)) = TRIM(LOWER(c.company_name)) 

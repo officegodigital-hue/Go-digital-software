@@ -20,6 +20,7 @@ const { ensureEventsTable } = require('../lib/assignmentEvents');
 const { authenticateToken } = require('./auth');
 const { attendanceByEmployee, optionalRows, taskManagerAdminPages, trackedSeconds } = require('../lib/performanceWork');
 const { validDate } = require('../lib/employmentDates');
+const assignmentVisibility = require('../lib/assignmentVisibility');
 
 // Make sure the nested-row / review columns exist before any query runs.
 router.use(async (req, res, next) => {
@@ -481,6 +482,7 @@ function maintenanceDay(value) {
 // Everyone assigned on this client (+ deadline): role, person, and each task
 // category with completed (approved) / total.
 async function clientTeam(clientName, date = '') {
+  const hidden = await assignmentVisibility.loadInactive(db);
   const [assignments] = await db.query(
     `SELECT * FROM task_assignments
      WHERE is_assigned = 1 AND LOWER(TRIM(client_name)) = LOWER(TRIM(?))
@@ -497,6 +499,7 @@ async function clientTeam(clientName, date = '') {
         .map((p) => p.trim())
         .filter((p) => p && p.toUpperCase() !== 'NONE');
       for (const person of people) {
+        if (hidden.has(personKey(person))) continue;
         if (!idCache.has(personKey(person))) idCache.set(personKey(person), await employeeIdFor(person));
         const personId = idCache.get(personKey(person));
         const key = `${role.key}|${personKey(person)}`;
@@ -532,7 +535,7 @@ async function clientTeam(clientName, date = '') {
       params,
     );
     for (const list of lists) {
-      if (!list.employee_name) continue;
+      if (!list.employee_name || hidden.has(personKey(list.employee_name))) continue;
       const rows = await loadRows(list.id, false);
       const parents = rows.filter((r) => !r.parent_item_id);
       const by = await assignedByFor(list.id, clientName);
@@ -548,7 +551,7 @@ async function clientTeam(clientName, date = '') {
         name: list.deliverables,
         completed: parents.filter((r) => ['APPROVED', 'IN REVIEW'].includes(rowState(r))).length,
         total: Math.max(Number(list.no_of_rows) || 0, parents.length),
-        added_by: by ? (by.role ? `${by.name} (${by.role})` : by.name) : 'Admin',
+        added_by: by && !hidden.has(personKey(by.name)) ? (by.role ? `${by.name} (${by.role})` : by.name) : 'Admin',
         submit_date: dateKey(list.submission_date),
       });
       extra.set(key, entry);
@@ -760,7 +763,7 @@ async function buildMyTasks(employee, client, date) {
         role: src?.source_role || 'reassigned',
         role_label: 'Reassigned task',
         deliverable: list.deliverables,
-        nested: false,
+        nested: src?.source_role === 'ads_handling',
         rich: src?.source_role === 'website_designer',
         assigned_count: Number(list.no_of_rows) || 0,
         awaiting_handoff: false,
@@ -832,7 +835,7 @@ router.post('/my-tasks/:id/sub-rows', async (req, res) => {
   const employee = employeeFrom(req);
   try {
     const [[parent]] = await db.query(
-      `SELECT tti.*, tl.task_assignment_id, tl.deliverables
+      `SELECT tti.*, tl.task_assignment_id, tl.deliverables, tl.employee_id, tl.employee_name
        FROM time_tracking_task_items tti
        JOIN task_list tl ON tl.id = tti.task_list_id
        WHERE tti.id = ?`,
@@ -845,9 +848,15 @@ router.post('/my-tasks/:id/sub-rows', async (req, res) => {
     const [[assignment]] = parent.task_assignment_id
       ? await db.query('SELECT ads_handling, ads_platform FROM task_assignments WHERE id = ?', [parent.task_assignment_id])
       : [[null]];
-    const isAdsTask = assignment &&
+    let isAdsTask = assignment &&
       namesEmployee(assignment.ads_handling, employee) &&
       parseTasks(assignment.ads_platform).some((t) => norm(t.name) === norm(parent.deliverables));
+    if (!isAdsTask && personKey(parent.employee_name) === personKey(employee)) {
+      const [[source]] = await db.query(`SELECT 1 AS found FROM content_calendar
+        WHERE task_item_id IN (SELECT id FROM time_tracking_task_items WHERE task_list_id=?)
+          AND source_role='ads_handling' LIMIT 1`, [parent.task_list_id]);
+      isAdsTask = Boolean(source);
+    }
     if (!isAdsTask) {
       return res.status(403).json({ success: false, message: 'Only the Ads Handler can add nested rows to this task' });
     }
@@ -1005,7 +1014,9 @@ async function buildReview(employee, client, date, roleHandler = null) {
       clientSql = 'AND LOWER(TRIM(tl.client_name)) = LOWER(TRIM(?))';
       params.push(client);
     }
-    const byDate = (r) => !date || dueKey(r) === date;
+    // Additional work belongs to the client's current card even when its own
+    // submit date differs from the card deadline.
+    const byDate = (r) => !date || Boolean(r.tl_additional_task_id) || dueKey(r) === date;
 
     const [rows] = await db.query(
       `${ROW_SELECT}
@@ -1084,7 +1095,7 @@ router.get('/review', async (req, res) => {
          ORDER BY COALESCE(tti.complete_time, tti.updated_at) DESC, tti.id DESC`,
         params,
       );
-      const team = shapeRows(rows.filter((r) => !date || dueKey(r) === date)).map((r) => ({
+      const team = shapeRows(rows.filter((r) => !date || Boolean(r.tl_additional_task_id) || dueKey(r) === date)).map((r) => ({
         ...r,
         review_state: reviewState(r),
         can_review: true,
@@ -1269,6 +1280,7 @@ router.get('/team/chat', async (req, res) => {
     const [rows] = await db.query(
       `SELECT id, sender_name, message, created_at FROM workspace_client_chat
        WHERE LOWER(TRIM(client_name)) = LOWER(TRIM(?))
+         AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(workspace_client_chat.sender_name)))
        ORDER BY id DESC LIMIT 300`,
       [client],
     );
@@ -1374,7 +1386,9 @@ router.get('/team/groups', async (req, res) => {
     for (const client of clients) {
       const [[last]] = await db.query(
         `SELECT id, sender_name, message, created_at FROM workspace_client_chat
-         WHERE LOWER(TRIM(client_name)) = LOWER(TRIM(?)) ORDER BY id DESC LIMIT 1`,
+         WHERE LOWER(TRIM(client_name)) = LOWER(TRIM(?))
+           AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(workspace_client_chat.sender_name)))
+         ORDER BY id DESC LIMIT 1`,
         [client],
       );
       const [[seen]] = await db.query(
@@ -1385,7 +1399,8 @@ router.get('/team/groups', async (req, res) => {
       const [[unread]] = await db.query(
         `SELECT COUNT(*) AS n FROM workspace_client_chat
          WHERE LOWER(TRIM(client_name)) = LOWER(TRIM(?)) AND id > ?
-           AND LOWER(TRIM(sender_name)) <> LOWER(TRIM(?))`,
+           AND LOWER(TRIM(sender_name)) <> LOWER(TRIM(?))
+           AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(workspace_client_chat.sender_name)))`,
         [client, Number(seen?.last_seen_id) || 0, employee],
       );
       const team = await clientTeam(client);
@@ -2025,7 +2040,8 @@ router.get('/dashboard', async (req, res) => {
         `SELECT cc.client_name, cc.deliverable, COUNT(*) AS row_count,
                 DATE_FORMAT(COALESCE(sa.deadline, sa.maintenance_date, cc.cc_card_date, cc.submit_date), '%Y-%m-%d') AS card_date,
                 MIN(DATE_FORMAT(cc.submit_date, '%Y-%m-%d')) AS submit_date,
-                MAX(cc.assigned_by_name) AS shared_by,
+                SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(cc.assigned_by_name, '')
+                  ORDER BY COALESCE(cc.cc_handoff_at, cc.cc_last_activity_at) DESC, cc.id DESC SEPARATOR '||'), '||', 1) AS shared_by,
                 MAX(COALESCE(cc.cc_handoff_at, cc.cc_last_activity_at)) AS shared_at,
                 MAX(cc.is_emergency) AS emergency
          FROM content_calendar cc
@@ -2256,14 +2272,15 @@ async function techDayWork(employee, day, from, to, end, now, today) {
       byTask.set(Number(r.task_id), g);
     }
     const startedToday = started >= from && started < to;
-    if (startedToday) {
+    if (started < end && (ended || end) > from) {
+      const effectiveStart = new Date(Math.max(started.getTime(), from.getTime()));
       const sEnd = ended || end;
-      countedIntervals.push([started.getTime(), Math.min(sEnd, end)]);
-      g.secs += Math.max(Math.floor((Math.min(sEnd, end) - started) / 1000), 0);
+      countedIntervals.push([effectiveStart.getTime(), Math.min(sEnd, end)]);
+      g.secs += Math.max(Math.floor((Math.min(sEnd, end) - effectiveStart) / 1000), 0);
     }
     if (!ended && r.status === 'IN PROGRESS') {
-      g.session_started_at = started;
-      if (day === today && startedToday) g.today_running = true;
+      g.session_started_at = new Date(Math.max(started.getTime(), from.getTime()));
+      if (day === today && end > from && started < end) g.today_running = true;
       else if (day === today) { g.stale_running = true; g.running_since = dateKey(started); }
     }
   }
@@ -2271,7 +2288,7 @@ async function techDayWork(employee, day, from, to, end, now, today) {
   for (const g of byTask.values()) {
     totalSecs += g.secs;
     const liveElapsed = g.today_running && g.session_started_at
-      ? Math.max(Math.floor((now - g.session_started_at) / 1000), 0)
+      ? g.secs
       : g.secs;
     items.push({
       task_id: g.task_id,
@@ -2293,8 +2310,13 @@ async function techDayWork(employee, day, from, to, end, now, today) {
 async function dayWork(employee, day) {
   const now = new Date();
   const today = appDay(now);
-  const { from, to } = appBounds(day);
-  const end = to < now ? to : now;
+  const bounds = appBounds(day);
+  const employeeId = await employeeIdFor(employee);
+  const attendance = employeeId ? await attendanceByEmployee(db, day, day, now, APP_TZ_MIN) : new Map();
+  const shift = attendance.get(Number(employeeId))?.get(day);
+  const from = shift?.start ? new Date(Math.max(bounds.from.getTime(), shift.start)) : bounds.to;
+  const to = bounds.to;
+  const end = shift?.end ? new Date(Math.min(to.getTime(), now.getTime(), shift.end)) : from;
   const items = [];
   const countedIntervals = [];
   let totalSecs = 0;
@@ -2315,23 +2337,28 @@ async function dayWork(employee, day) {
     const events = [raw.start_time, raw.complete_time];
     for (let i = 1; i <= 10; i += 1) events.push(raw[`hold_time_${i}`], raw[`restart_time_${i}`]);
     const actedToday = events.some((v) => inDay(v, from, to));
-    const running = row.state === 'IN PROGRESS';
+    const running = row.state === 'IN PROGRESS' && Boolean(shift?.live);
     const session = running ? sessionStart(raw) : null;
+    const runningToday = running && day === today && session && end > from && session < end;
     const stale = running && day === today && session && session < from;
-    if (!actedToday && !stale) continue;
+    if (!actedToday && !runningToday && !stale) continue;
     totalSecs += secs;
     items.push({
       ...taskItem({ raw, row }),
       seconds_on_date: secs,
-      today_running: running && day === today && !stale,
+      today_running: Boolean(runningToday),
       stale_running: Boolean(stale),
       running_since: stale ? dateKey(session) : null,
     });
   }
 
+  const [calendarSessions] = employeeId && end > from ? await db.query(
+    `SELECT calendar_row_id, started_at, ended_at FROM content_calendar_work_sessions
+     WHERE employee_id=? AND started_at<? AND ended_at>?`, [employeeId, end, from],
+  ) : [[]];
   for (const s of await employeeSheets(employee)) {
     const started = s.session_started_at ? new Date(s.session_started_at) : null;
-    const runningToday = s.running && day === today && started && started >= from;
+    const runningToday = s.running && shift?.live && day === today && started && end > from && started < end;
     const stale = s.running && day === today && started && started < from;
     const activityToday = inDay(s.last_activity_at, from, to);
     const actedToday = activityToday || (started && started >= from && started < to);
@@ -2339,13 +2366,20 @@ async function dayWork(employee, day) {
     // Calendar rows bank their timer when they are held, completed, or
     // handed off. Those saved seconds still belong to today when the action
     // occurred today; previously they appeared only in Total Time.
-    const savedTodaySecs = !runningToday && activityToday
-      ? Math.max(Number(s.banked_secs) || 0, 0)
-      : 0;
+    // Old banked totals cover an unknown number of sessions and days. They
+    // cannot be assigned to today's attendance window without session dates.
+    const rowIds = new Set((s.calendar_ids || []).map(Number));
+    const savedTodaySecs = calendarSessions.reduce((sum, session) => {
+      if (!rowIds.has(Number(session.calendar_row_id))) return sum;
+      const start = Math.max(new Date(session.started_at).getTime(), from.getTime());
+      const stop = Math.min(new Date(session.ended_at).getTime(), end.getTime());
+      if (stop > start) countedIntervals.push([start, stop]);
+      return sum + Math.max(0, Math.floor((stop - start) / 1000));
+    }, 0);
     const secs = runningToday
-      ? Math.max(Math.floor((now - started) / 1000), 0)
+      ? savedTodaySecs + Math.max(Math.floor((end - new Date(Math.max(started.getTime(), from.getTime()))) / 1000), 0)
       : savedTodaySecs;
-    if (runningToday) countedIntervals.push([started.getTime(), now.getTime()]);
+    if (runningToday && end > from) countedIntervals.push([Math.max(started.getTime(), from.getTime()), end.getTime()]);
     totalSecs += secs;
     items.push({
       ...s,
@@ -2441,6 +2475,7 @@ function windowCutoffKey(months = 3) {
  * later) are read.
  */
 async function collectWork({ client = null, date = '', employee = null, months = 3 } = {}) {
+  const hidden = await assignmentVisibility.loadInactive(db);
   const params = [];
   let where = 'is_assigned = 1';
   if (client) {
@@ -2499,7 +2534,7 @@ async function collectWork({ client = null, date = '', employee = null, months =
         for (const task of tasks) {
           const cc = ccBySource.get(`${a.id}:${role.key}:${task.taskIndex}`) || [];
           const preparer = cc.find((r) => r.cc_prepared_by_name)?.cc_prepared_by_name || handlers[0] || '';
-          if (!preparer) continue;
+          if (!preparer || hidden.has(personKey(preparer))) continue;
           if (employee && personKey(preparer) !== personKey(employee)) continue;
           const statuses = cc.map((r) => upper(r.cc_status || 'IDLE'));
           const handed = cc.length > 0 && cc.every((r) => r.cc_handoff_at);
@@ -2526,6 +2561,7 @@ async function collectWork({ client = null, date = '', employee = null, months =
       }
 
       for (const person of splitPeople(a[role.emp])) {
+        if (hidden.has(personKey(person))) continue;
         if (employee && personKey(person) !== personKey(employee)) continue;
         const personId = await idOf(person);
         for (const task of tasks) {
@@ -2638,6 +2674,7 @@ router.get('/compliance', async (req, res) => {
 // admin workspace can show them inside the client's current card.
 router.get('/admin/cards', async (req, res) => {
   try {
+    const hidden = await assignmentVisibility.loadInactive(db);
     const rules = await loadRules(db);
     const collected = await collectWork({});
     const compliance = complianceItems(collected, rules);
@@ -2720,6 +2757,7 @@ router.get('/admin/cards', async (req, res) => {
       );
       for (const list of addLists) {
         if (!active.has(norm(list.client_name))) continue;
+        if (hidden.has(personKey(list.employee_name))) continue;
         const rows = await loadRows(list.id, false);
         const by = await assignedByFor(list.id, list.client_name);
         const card = cardFor(list.client_name, dateKey(list.submission_date));
@@ -2731,7 +2769,7 @@ router.get('/admin/cards', async (req, res) => {
           employee: String(list.employee_name || '').trim(),
           is_additional: true,
           handler_assigned: !!by,
-          assigned_by: by?.name || 'Admin',
+          assigned_by: by && !hidden.has(personKey(by.name)) ? by.name : 'Admin',
           assigned_by_role: by?.role || '',
           awaiting_handoff: false,
           ...countStates(rows, Number(list.no_of_rows) || 1),
@@ -2764,6 +2802,7 @@ router.get('/admin/tasks', async (req, res) => {
   const date = dateKey(req.query.date);
   if (!client) return res.status(400).json({ success: false, message: 'client is required' });
   try {
+    const hidden = await assignmentVisibility.loadInactive(db);
     const rules = await loadRules(db);
     const collected = await collectWork({ client, date });
     const compliance = complianceItems(collected, rules);
@@ -2798,6 +2837,8 @@ router.get('/admin/tasks', async (req, res) => {
     );
     const preparedBy = new Map();
     for (const r of ccRows) {
+      if (hidden.has(personKey(r.assigned_to_name))) r.assigned_to_name = '';
+      if (hidden.has(personKey(r.cc_prepared_by_name))) r.cc_prepared_by_name = '';
       const k = `${r.source_assignment_id}:${r.source_role}:${r.source_task_index}`;
       if (r.cc_prepared_by_name && !preparedBy.has(k)) preparedBy.set(k, r.cc_prepared_by_name);
     }
@@ -3089,7 +3130,9 @@ function sessionsInRange(sessions, from, to, now) {
 
 /** Everything the performance screen needs, for every employee in one go. */
 async function buildPerformance(range) {
-  const cacheKey = `${range.fromDay}|${range.toDay}`;
+  // A deactivation or reactivation must invalidate even an in-flight result.
+  const [activeEmployees] = await db.query('SELECT id FROM employee_users WHERE is_active=1 ORDER BY id');
+  const cacheKey = `${range.fromDay}|${range.toDay}|${activeEmployees.map(row => row.id).join(',')}`;
   const hit = perfCache.get(cacheKey);
   if (hit && Date.now() - hit.at < PERF_CACHE_MS) return hit.data;
   if (pendingPerformance.has(cacheKey)) return pendingPerformance.get(cacheKey);
@@ -3114,10 +3157,7 @@ async function queryPerformance(range) {
   const [users] = await db.query(
     `SELECT u.id, u.full_name, u.initials, u.staff_id, u.role, u.user_type, u.is_main_admin, u.is_active
      FROM employee_users u
-     WHERE u.is_active = 1 OR EXISTS (
-       SELECT 1 FROM employee_employment_periods p WHERE p.employee_user_id = u.id
-       AND p.started_on <= ? AND (p.ended_on IS NULL OR p.ended_on >= ?)
-     ) ORDER BY u.full_name`, [toDay, fromDay],
+     WHERE u.is_active = 1 ORDER BY u.full_name`,
   );
   const byId = new Map(users.map((u) => [Number(u.id), u]));
   const byKey = new Map();
@@ -3157,6 +3197,9 @@ async function queryPerformance(range) {
     `SELECT tti.*, tl.deliverables, tl.client_name, tl.employee_name,
             tl.employee_id AS tl_employee_id, tl.task_assignment_id AS tl_assignment_id,
             tl.additional_task_id AS tl_additional, tl.submission_date AS tl_submission_date,
+            COALESCE(NULLIF(tti.cc_assigned_by_name, ''),
+              (SELECT cc.assigned_by_name FROM content_calendar cc WHERE cc.task_item_id=tti.id
+               AND COALESCE(cc.assigned_by_name, '') <> '' ORDER BY cc.id DESC LIMIT 1)) AS task_assigned_by,
             ta.deadline AS ta_deadline, ta.maintenance_date AS ta_maintenance,
             tt.timing AS expected_timing,
             mr.manager_action, mr.reviewed_at
@@ -3223,6 +3266,8 @@ async function queryPerformance(range) {
       id: raw.id,
       client: raw.client_name,
       deliverable: raw.deliverables,
+      description: raw.task_description || raw.hook_headline || '',
+      assignedBy: byKey.get(personKey(raw.task_assigned_by || raw.cc_assigned_by_name))?.full_name || null,
       rowLabel: `Row ${Number(raw.sub_no) > 0 ? `${raw.s_no}.${raw.sub_no}` : raw.s_no}`,
       state,
       due,
@@ -3553,7 +3598,13 @@ function summarise({ user, tasks, planner, attendance, adminPages }, range, now)
     c.secs += secs;
     c.tasks.push({
       kind: t.kind,
+      id: t.id,
       deliverable: t.deliverable,
+      description: t.description || null,
+      assignedBy: t.assignedBy || null,
+      assignedTo: user.full_name,
+      overdue: Boolean(isOverdue),
+      completedInPeriod: Boolean(completedInRange),
       rowLabel: t.rowLabel,
       roleName: WORK_SOURCE[t.kind],
       status: state,
@@ -4609,6 +4660,10 @@ router.post('/content-calendar/prep/:id/:action', async (req, res) => {
         return res.status(409).json({ success: false, message: 'Only a running row can be put on hold' });
       }
       const reason = String(req.body?.reason || '').trim().slice(0, 500);
+      await db.query(`INSERT INTO content_calendar_work_sessions
+        (calendar_row_id, employee_id, started_at, ended_at)
+        SELECT id, cc_prepared_by_id, cc_started_at, NOW() FROM content_calendar
+        WHERE id=? AND cc_status='IN PROGRESS' AND cc_started_at IS NOT NULL AND cc_prepared_by_id IS NOT NULL`, [id]);
       await db.query(
         `UPDATE content_calendar
          SET ${addRunning}, cc_status = 'ON HOLD', cc_hold_reason = ?, cc_last_activity_at = NOW()
@@ -4619,6 +4674,10 @@ router.post('/content-calendar/prep/:id/:action', async (req, res) => {
       if (!['IN PROGRESS', 'ON HOLD'].includes(status)) {
         return res.status(409).json({ success: false, message: 'Start this row before completing it' });
       }
+      await db.query(`INSERT INTO content_calendar_work_sessions
+        (calendar_row_id, employee_id, started_at, ended_at)
+        SELECT id, cc_prepared_by_id, cc_started_at, NOW() FROM content_calendar
+        WHERE id=? AND cc_status='IN PROGRESS' AND cc_started_at IS NOT NULL AND cc_prepared_by_id IS NOT NULL`, [id]);
       await db.query(
         `UPDATE content_calendar
          SET ${addRunning}, cc_status = 'COMPLETED', cc_last_activity_at = NOW()

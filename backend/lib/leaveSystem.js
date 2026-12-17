@@ -56,6 +56,20 @@ async function ensureLeaveTables(db) {
     KEY idx_employee_leaves_status_dates (status, from_date, to_date),
     KEY idx_employee_leaves_type (leave_type_id)
   )`);
+  const [legacyColumns] = await db.query('SHOW COLUMNS FROM hrms_leave_types');
+  const legacyNames = new Set(legacyColumns.map(column => column.Field));
+  if (!legacyNames.has('annual_allowance')) {
+    try {
+      await db.query('ALTER TABLE hrms_leave_types ADD COLUMN annual_allowance DECIMAL(8,2) NOT NULL DEFAULT 0');
+      if (legacyNames.has('default_days')) await db.query('UPDATE hrms_leave_types SET annual_allowance=default_days');
+    } catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
+  }
+  if (!legacyNames.has('show_balance_card')) {
+    try { await db.query('ALTER TABLE hrms_leave_types ADD COLUMN show_balance_card TINYINT(1) NOT NULL DEFAULT 1'); } catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
+  }
+  if (!legacyNames.has('card_order')) {
+    try { await db.query('ALTER TABLE hrms_leave_types ADD COLUMN card_order TINYINT UNSIGNED NULL'); } catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
+  }
   try { await db.query('ALTER TABLE hrms_leave_types ADD COLUMN usage_only TINYINT(1) NOT NULL DEFAULT 0 AFTER show_balance_card'); } catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
   try { await db.query("ALTER TABLE hrms_leave_types ADD COLUMN display_mode ENUM('BALANCE_USAGE','USAGE_ONLY') NOT NULL DEFAULT 'BALANCE_USAGE' AFTER usage_only"); } catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
   try { await db.query('ALTER TABLE hrms_leave_types ADD COLUMN allow_half_day TINYINT(1) NOT NULL DEFAULT 1 AFTER display_mode'); } catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }

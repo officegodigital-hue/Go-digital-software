@@ -191,6 +191,9 @@ router.post('/merge-sop', (req, res, next) => {
       PDFDocument.load(fs.readFileSync(sopPath)),
     ]);
     const merged = await PDFDocument.create();
+    merged.setTitle(basePdf.getTitle() || req.file.originalname.replace(/\.pdf$/i, ''));
+    merged.setAuthor(basePdf.getAuthor() || 'GO DIGITAL');
+    merged.setSubject(basePdf.getSubject() || 'Client document');
     const basePages = await merged.copyPages(basePdf, basePdf.getPageIndices());
     const sopPages = await merged.copyPages(sopPdf, sopPdf.getPageIndices());
     for (const finalPage of [...basePages, ...sopPages]) merged.addPage(finalPage);

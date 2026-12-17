@@ -406,7 +406,7 @@ async function dashboard(req, res) {
       }
     });
 
-    const [pendingRows] = await db.query("SELECT COUNT(*) AS total FROM attendance_permission_requests WHERE status = 'pending'");
+    const [pendingRows] = await db.query("SELECT COUNT(*) AS total FROM attendance_permission_requests p JOIN " + staff.staffFrom() + " s ON s." + staff.quote(staff.STAFF.id) + "=p.employee_id WHERE p.status = 'pending' AND " + staff.activeCondition('s'));
     const pendingRow = pendingRows[0];
 
     const weekDays = policy.weekdaysForDate(date);
@@ -414,7 +414,7 @@ async function dashboard(req, res) {
     for (var i = 0; i < weekDays.length; i++) {
       const day = weekDays[i];
       const [dayRows] = await db.query(
-        'SELECT COUNT(DISTINCT CASE WHEN check_in_at IS NOT NULL THEN employee_id END) AS punched FROM attendance_records WHERE attendance_date = ?',
+        'SELECT COUNT(DISTINCT CASE WHEN r.check_in_at IS NOT NULL THEN r.employee_id END) AS punched FROM attendance_records r JOIN ' + staff.staffFrom() + ' s ON s.' + staff.quote(staff.STAFF.id) + ' = r.employee_id WHERE r.attendance_date = ? AND ' + staff.activeCondition('s'),
         [day]
       );
       const punched = Number(dayRows[0].punched || 0);
@@ -427,7 +427,7 @@ async function dashboard(req, res) {
 
     const [activityPunches] = await db.query(
       'SELECT r.employee_id, s.' + staff.quote(staff.STAFF.name) + ' AS full_name, r.check_in_at, r.check_out_at, r.is_late, r.attendance_status, r.check_in_method FROM attendance_records r JOIN ' +
-      staff.staffFrom() + ' s ON s.' + staff.quote(staff.STAFF.id) + ' = r.employee_id WHERE r.attendance_date = ? ORDER BY COALESCE(r.check_out_at, r.check_in_at) DESC LIMIT 20',
+      staff.staffFrom() + ' s ON s.' + staff.quote(staff.STAFF.id) + ' = r.employee_id WHERE r.attendance_date = ? AND ' + staff.activeCondition('s') + ' ORDER BY COALESCE(r.check_out_at, r.check_in_at) DESC LIMIT 20',
       [date]
     );
 
@@ -456,13 +456,13 @@ async function dashboard(req, res) {
     const [pendingPermissions] = await db.query(
       'SELECT p.id, p.request_type, p.request_date, p.status, p.reason, s.' + staff.quote(staff.STAFF.name) +
       ' AS full_name FROM attendance_permission_requests p JOIN ' + staff.staffFrom() +
-      ' s ON s.' + staff.quote(staff.STAFF.id) + ' = p.employee_id ORDER BY p.created_at DESC LIMIT 20'
+      ' s ON s.' + staff.quote(staff.STAFF.id) + ' = p.employee_id WHERE ' + staff.activeCondition('s') + ' ORDER BY p.created_at DESC LIMIT 20'
     );
 
     const [recentPermissions] = await db.query(
       'SELECT p.request_type, p.status, p.created_at, s.' + staff.quote(staff.STAFF.name) +
       ' AS full_name FROM attendance_permission_requests p JOIN ' + staff.staffFrom() +
-      ' s ON s.' + staff.quote(staff.STAFF.id) + ' = p.employee_id ORDER BY p.created_at DESC LIMIT 8'
+      ' s ON s.' + staff.quote(staff.STAFF.id) + ' = p.employee_id WHERE ' + staff.activeCondition('s') + ' ORDER BY p.created_at DESC LIMIT 8'
     );
 
     recentPermissions.forEach(function (row) {
@@ -702,7 +702,7 @@ async function employeeCalendar(req, res) {
   try {
     const attendanceRules = await policy.getTimeSettings(db);
     const person = await staff.findStaffById(db,employeeId);
-    if (!person) return fail(res,404,'Employee not found');
+    if (!person || Number(person.is_active) !== 1) return fail(res,404,'Employee not found');
     const [[profile]] = await db.query(
       'SELECT department FROM hrms_employee_profiles WHERE employee_user_id = ? LIMIT 1',
       [employeeId]);
@@ -1191,6 +1191,7 @@ async function listIosWebDevices(req, res) {
       `SELECT d.id, d.employee_id, d.status, d.created_at, d.approved_at,
               d.revoked_at, d.last_used_at, p.full_name, p.employee_code
        FROM hrms_attendance_ios_web_devices d
+       JOIN employee_users u ON u.id = d.employee_id AND u.is_active = 1
        LEFT JOIN hrms_employee_profiles p ON p.employee_user_id = d.employee_id
        ORDER BY FIELD(d.status, 'pending', 'approved', 'revoked'), d.created_at DESC`
     );
@@ -1700,7 +1701,7 @@ async function adminPermissions(req, res) {
   try {
     const status = String(req.query.status || '').toLowerCase();
     const params = [];
-    let where = '1=1';
+    let where = staff.activeCondition('s');
     if (status && status !== 'all') {
       where += ' AND p.status = ?';
       params.push(status);
@@ -1825,7 +1826,7 @@ async function getBreakReview(req, res) {
     await ensureAttendanceSafetyTables();
     const breakId = Number(req.params.id);
     if (!breakId) return fail(res, 400, 'Break ID is required');
-    const [[brk]] = await db.query(`SELECT b.id, b.attendance_id, b.started_at, b.ended_at, b.allowed_minutes, b.duration_minutes, b.overdue_minutes, b.employee_reason, b.alert_created_at, b.reviewed_by, b.reviewed_at, b.return_latitude, b.return_longitude, b.return_accuracy_meters, a.status AS alert_status, a.reason AS clarification_message, u.full_name AS reviewer_name FROM attendance_breaks b LEFT JOIN hrms_attendance_break_alerts a ON a.attendance_break_id = b.id LEFT JOIN hrms_employee_profiles u ON u.employee_user_id = b.reviewed_by WHERE b.id = ?`, [breakId]);
+    const [[brk]] = await db.query(`SELECT b.id, b.attendance_id, b.started_at, b.ended_at, b.allowed_minutes, b.duration_minutes, b.overdue_minutes, b.employee_reason, b.alert_created_at, b.reviewed_by, b.reviewed_at, b.return_latitude, b.return_longitude, b.return_accuracy_meters, a.status AS alert_status, a.reason AS clarification_message, u.full_name AS reviewer_name FROM attendance_breaks b LEFT JOIN hrms_attendance_break_alerts a ON a.attendance_break_id = b.id LEFT JOIN hrms_employee_profiles u ON u.employee_user_id = b.reviewed_by AND EXISTS (SELECT 1 FROM employee_users reviewer WHERE reviewer.id=u.employee_user_id AND reviewer.is_active=1) WHERE b.id = ?`, [breakId]);
     if (!brk) return fail(res, 404, 'Break not found');
     return ok(res, brk);
   } catch (error) {
@@ -1844,6 +1845,7 @@ async function listCorrectionRequests(req, res) {
       FROM hrms_attendance_correction_requests r
       JOIN employee_users e ON e.id = r.employee_id
       JOIN attendance_records a ON a.id = r.attendance_id
+      WHERE e.is_active = 1
       ORDER BY r.created_at DESC
     `);
     // DATETIME fields are attendance wall-clock values, just like Clock Logs.

@@ -150,6 +150,9 @@ router.get('/:employeeName', async (req, res) => {
   const { employeeName } = req.params;
 
   try {
+    const [inactiveEmployees] = await db.query('SELECT full_name FROM employee_users WHERE is_active=0');
+    const inactiveNames = new Set(inactiveEmployees.map((employee) => String(employee.full_name || '').trim().toLowerCase()));
+    const isInactiveName = (name) => inactiveNames.has(String(name || '').trim().toLowerCase());
     // PINNED CHATS
     let pinnedChats = [];
     try {
@@ -165,6 +168,7 @@ router.get('/:employeeName', async (req, res) => {
         FROM chat_pins
         WHERE owner_name = ?
           AND pinned = 1
+          AND (is_group = 1 OR NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(chat_pins.target_name))))
         ORDER BY created_at DESC
         `,
         [employeeName]
@@ -188,10 +192,12 @@ router.get('/:employeeName', async (req, res) => {
       `
       SELECT *
       FROM notifications
-      WHERE
+      WHERE (
         sender_name = ?
         OR recipient_name = ?
-        OR is_group = 1
+        OR is_group = 1)
+        AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.sender_name)))
+        AND (is_group = 1 OR NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.recipient_name))))
       ORDER BY created_at DESC
       `,
       [employeeName, employeeName]
@@ -288,6 +294,14 @@ router.get('/:employeeName', async (req, res) => {
       } catch (_) {
         return false;
       }
+    }).map((g) => {
+      let members = [];
+      try { members = JSON.parse(g.members || '[]'); } catch (_) {}
+      return {
+        ...g,
+        members: JSON.stringify(Array.isArray(members) ? members.filter((name) => !isInactiveName(name)) : []),
+        created_by: isInactiveName(g.created_by) ? null : g.created_by,
+      };
     });
 
     const data = rows.map((r) => {
@@ -353,6 +367,7 @@ router.get('/:employeeName', async (req, res) => {
           AND sender_name != ?
           AND is_group = 0
           AND is_seen = 0
+          AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.sender_name)))
         `,
         [employeeName, employeeName]
       );

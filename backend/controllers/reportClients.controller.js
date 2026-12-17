@@ -119,9 +119,9 @@ async function listReportClients(req, res) {
        ORDER BY rc.company_name`,
     );
     const [assignments] = await db.query(
-      `SELECT company_name, employee_id, employee_name, providers, active, assigned_at
-       FROM report_client_assignments
-       ORDER BY assigned_at DESC`,
+      `SELECT a.company_name, a.employee_id, a.employee_name, a.providers, a.active, a.assigned_at
+       FROM report_client_assignments a JOIN employee_users u ON u.id=a.employee_id AND u.is_active=1
+       ORDER BY a.assigned_at DESC`,
     );
     const byCompany = new Map();
     for (const a of assignments) {

@@ -35,7 +35,7 @@ class _EmployeeRecordsPanelState extends State<EmployeeRecordsPanel> {
       error = null;
     });
     try {
-      final result = await EmployeeLifecycleApi.request('records');
+      final result = await EmployeeLifecycleApi.request('records?activeOnly=true');
       if (!mounted) return;
       setState(() {
         items = (result['items'] as List? ?? [])

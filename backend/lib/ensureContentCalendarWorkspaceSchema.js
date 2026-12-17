@@ -1,4 +1,10 @@
 async function ensureContentCalendarWorkspaceSchema(db) {
+  await db.query(`CREATE TABLE IF NOT EXISTS content_calendar_work_sessions (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    calendar_row_id BIGINT NOT NULL, employee_id BIGINT NOT NULL,
+    started_at DATETIME NOT NULL, ended_at DATETIME NOT NULL,
+    INDEX idx_calendar_sessions_employee_time (employee_id, started_at, ended_at)
+  ) ENGINE=InnoDB`);
   // Older installations created this table manually.  A new installation did
   // not have that prerequisite, so the first SHOW COLUMNS call prevented the
   // remainder of the startup migrations from running.  Keep this definition

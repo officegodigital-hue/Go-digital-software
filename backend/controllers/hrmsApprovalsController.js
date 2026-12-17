@@ -161,7 +161,7 @@ async function syncPendingNotifications() {
            CONCAT(COALESCE(u.full_name, CONCAT('Employee #', p.employee_id)), ' submitted a request for approval.')
     FROM attendance_permission_requests p
     LEFT JOIN employee_users u ON u.id = p.employee_id
-    WHERE p.status = 'pending'
+    WHERE p.status = 'pending' AND u.is_active = 1
   `);
 }
 
@@ -186,13 +186,15 @@ async function notifications(req, res) {
   try {
     await syncPendingNotifications();
     const [rows] = await db.query(`
-      SELECT id, approval_request_id, title, message, is_read, created_at
-      FROM hrms_admin_notifications
-      ORDER BY created_at DESC
+      SELECT n.id, n.approval_request_id, n.title, n.message, n.is_read, n.created_at
+      FROM hrms_admin_notifications n
+      JOIN attendance_permission_requests p ON p.id = n.approval_request_id
+      JOIN employee_users u ON u.id = p.employee_id AND u.is_active = 1
+      ORDER BY n.created_at DESC
       LIMIT 12
     `);
     const [counts] = await db.query(
-      'SELECT COUNT(*) AS total FROM hrms_admin_notifications WHERE is_read = 0'
+      'SELECT COUNT(*) AS total FROM hrms_admin_notifications n JOIN attendance_permission_requests p ON p.id=n.approval_request_id JOIN employee_users u ON u.id=p.employee_id AND u.is_active=1 WHERE n.is_read = 0'
     );
     return ok(res, {
       unreadCount: Number(counts[0] && counts[0].total || 0),
@@ -228,12 +230,13 @@ async function markAllNotificationsRead(req, res) {
 }
 async function list(req, res) {
   try {
+    await leaveSystem.ensureLeaveTables(db);
     await ensureWfhRequestColumns();
     const tab = String(req.query.tab || 'leave').toLowerCase();
     const status = String(req.query.status || '').trim();
     const employee = String(req.query.employee || '').trim();
     const extraPlaceholders = EXTRA_TYPES.map(function () { return '?'; }).join(', ');
-    const where = [];
+    const where = [staff.activeCondition('s')];
     const params = [];
     const startDate = String(req.query.startDate || '').trim();
     const endDate = String(req.query.endDate || '').trim();
@@ -293,7 +296,7 @@ async function list(req, res) {
     );
 
     const [allRows] = await db.query(
-      `SELECT status FROM attendance_permission_requests`
+      `SELECT p.status FROM attendance_permission_requests p JOIN ${staff.staffFrom()} s ON s.${staff.quote(staff.STAFF.id)}=p.employee_id WHERE ${staff.activeCondition('s')}`
     );
     const items = rows.map(toUi);
     const names = [...new Set(items.map(function (item) { return item.name; }))];
@@ -315,6 +318,7 @@ async function list(req, res) {
 
 async function review(req, res) {
   try {
+    await leaveSystem.ensureLeaveTables(db);
     const id = Number(req.params.id);
     const status = String((req.body && req.body.status) || '').toLowerCase();
     if (status !== 'approved' && status !== 'rejected') {

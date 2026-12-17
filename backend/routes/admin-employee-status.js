@@ -3,6 +3,7 @@
 const express = require('express');
 const router  = express.Router();
 const db      = require('../config/db');
+const assignmentVisibility = require('../lib/assignmentVisibility');
 
 function formatDuration(seconds) {
     if (!seconds) return '0 mins';
@@ -127,6 +128,7 @@ FROM task_list tl
 INNER JOIN clients c 
     ON TRIM(LOWER(tl.client_name)) = TRIM(LOWER(c.company_name))
 WHERE c.is_active = 1
+  AND EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=1 AND (u.id=tl.employee_id OR (tl.employee_id IS NULL AND LOWER(TRIM(u.full_name))=LOWER(TRIM(tl.employee_name)))))
 ORDER BY tl.submission_date ASC;
     `);
 
@@ -239,6 +241,7 @@ router.get('/employee-status/:taskListId/details', async (req, res) => {
         restart_time_10
       FROM time_tracking_task_items
       WHERE task_list_id = ?
+        AND EXISTS (SELECT 1 FROM task_list tl JOIN employee_users u ON u.is_active=1 AND (u.id=tl.employee_id OR (tl.employee_id IS NULL AND LOWER(TRIM(u.full_name))=LOWER(TRIM(tl.employee_name)))) WHERE tl.id=time_tracking_task_items.task_list_id)
       ORDER BY s_no ASC
       `,
       [Number(taskListId)]
@@ -333,7 +336,8 @@ router.get('/employee-status/:id/details', async (req, res) => {
       `SELECT * FROM task_assignments WHERE id = ?`,
       [req.params.id]
     );
-    return res.json({ success: true, data: rows[0] || {} });
+    const hidden = await assignmentVisibility.loadInactive(db);
+    return res.json({ success: true, data: assignmentVisibility.project(rows[0] || {}, hidden) });
   } catch (err) {
     console.error('GET /admin/employee-status/:id/details ERROR:', err.message);
     return res.status(500).json({ success: false, message: err.message });
@@ -432,6 +436,8 @@ router.get('/employee-status/client/:clientName/details', async (req, res) => {
       },
     ];
 
+    const [activeEmployees] = await db.query('SELECT full_name FROM employee_users WHERE is_active=1');
+    const activeNames = new Set(activeEmployees.map((employee) => String(employee.full_name || '').trim().toLowerCase()));
     const roleDetails = [];
 
     // ============================================================
@@ -448,7 +454,8 @@ router.get('/employee-status/client/:clientName/details', async (req, res) => {
         // Skip empty / NONE employee
         if (
           !employeeName ||
-          employeeName.toUpperCase() === 'NONE'
+          employeeName.toUpperCase() === 'NONE' ||
+          !activeNames.has(employeeName.toLowerCase())
         ) {
           continue;
         }

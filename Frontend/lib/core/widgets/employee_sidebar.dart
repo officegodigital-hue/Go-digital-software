@@ -443,7 +443,9 @@ class _SidebarItemState extends State<_SidebarItem> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      widget.title,
+                      widget.title == 'Day Planner'
+                          ? 'Daily Task Completion'
+                          : widget.title,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 13,

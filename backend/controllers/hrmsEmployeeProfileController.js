@@ -100,6 +100,7 @@ async function getPayrollPolicy() {
 
 async function getProfile(req, res) {
   try {
+    await require('../lib/leaveSystem').ensureLeaveTables(db);
     const attendanceRules = await policy.getTimeSettings(db);
     const profileId = Number(req.params.id || req.params.profileId);
     // employeeUserId fallback: used when the person doesn't yet have an HRMS profile row
@@ -158,6 +159,7 @@ async function getProfile(req, res) {
     } else {
       profile = profileRows[0];
     }
+    if (Number(profile.is_active) !== 1) return fail(res, 404, 'Employee not found');
     const employeeUserId = profile.employee_user_id;
 
     const monthlySalary = Number(profile.monthly_salary || 0);

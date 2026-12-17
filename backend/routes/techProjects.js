@@ -234,6 +234,12 @@ async function history(projectId, taskId, action, who, note = '') {
   }
 }
 
+async function visibleHistory(rows) {
+  const [inactive] = await db.query('SELECT full_name FROM employee_users WHERE is_active=0');
+  const names = inactive.map(person => norm(person.full_name)).filter(Boolean);
+  return rows.filter(row => !names.some(name => norm(row.actor_name) === name || norm(row.note).includes(name)));
+}
+
 async function notify(sender, recipient, preview, payload = {}) {
   if (!recipient || norm(recipient) === norm(sender)) return;
   try {
@@ -310,6 +316,11 @@ async function plannerStatus(task, status) {
 // ── shaping ──────────────────────────────────────────────────────────────────
 async function shapeTasks(rows, acc) {
   if (!rows.length) return [];
+  const [inactive] = await db.query('SELECT id, full_name FROM employee_users WHERE is_active=0');
+  const inactiveIds = new Set(inactive.map((person) => Number(person.id)));
+  const inactiveNames = new Set(inactive.map((person) => norm(person.full_name)));
+  rows = rows.filter((row) => !inactiveIds.has(Number(row.assigned_to_id)) && !inactiveNames.has(norm(row.assigned_to_name)));
+  if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
   const [sess] = await db.query(
     `SELECT task_id,
@@ -327,6 +338,9 @@ async function shapeTasks(rows, acc) {
     const canReview = r.status === 'IN REVIEW' && (acc.admin || acc.incharge);
     return {
       ...r,
+      incharge_name: inactiveNames.has(norm(r.incharge_name)) ? null : r.incharge_name,
+      added_by_name: inactiveNames.has(norm(r.added_by_name)) ? null : r.added_by_name,
+      reviewed_by_name: inactiveNames.has(norm(r.reviewed_by_name)) ? null : r.reviewed_by_name,
       secs: Number(s?.secs) || 0,
       running: Number(s?.running) === 1,
       can_work: mine,
@@ -383,11 +397,12 @@ async function projectCounts(ids) {
 async function shapeProjects(projects) {
   if (!projects.length) return [];
   const ids = projects.map((p) => p.id);
-  const [[members], [working], [recorded]] = await Promise.all([
+  const [[members], [working], [recorded], [inactive]] = await Promise.all([
     db.query(
-      `SELECT project_id, employee_id, employee_name, role_label, is_incharge,
-              DATE_FORMAT(added_at, '%Y-%m-%dT%H:%i:%s') AS added_at
-       FROM tech_project_members WHERE project_id IN (?) ORDER BY is_incharge DESC, employee_name`,
+      `SELECT m.project_id, m.employee_id, m.employee_name, m.role_label, m.is_incharge,
+              DATE_FORMAT(m.added_at, '%Y-%m-%dT%H:%i:%s') AS added_at
+       FROM tech_project_members m JOIN employee_users u ON u.id=m.employee_id AND u.is_active=1
+       WHERE m.project_id IN (?) ORDER BY m.is_incharge DESC, m.employee_name`,
       [ids],
     ),
     db.query(
@@ -404,7 +419,9 @@ async function shapeProjects(projects) {
        WHERE t.project_id IN (?) GROUP BY t.project_id`,
       [ids],
     ),
+    db.query('SELECT id FROM employee_users WHERE is_active=0'),
   ]);
+  const inactiveIds = new Set(inactive.map((employee) => Number(employee.id)));
   const workingSet = new Set(working.map((w) => `${w.project_id}|${norm(w.assigned_to_name)}`));
   const timeByProject = new Map(recorded.map((r) => [Number(r.project_id), {
     work_seconds: Number(r.work_seconds) || 0,
@@ -415,6 +432,8 @@ async function shapeProjects(projects) {
     const c = counts.get(Number(p.id));
     return {
       ...p,
+      incharge_id: inactiveIds.has(Number(p.incharge_id)) ? null : p.incharge_id,
+      incharge_name: inactiveIds.has(Number(p.incharge_id)) ? null : p.incharge_name,
       members: members
         .filter((m) => Number(m.project_id) === Number(p.id))
         .map((m) => ({
@@ -501,10 +520,10 @@ router.get('/projects', async (req, res) => {
 async function syncMembers(projectId, memberIds, inchargeId, who) {
   const ids = [...new Set(memberIds.map(Number).filter(Boolean))];
   const [people] = ids.length
-    ? await db.query('SELECT id, full_name, role FROM employee_users WHERE id IN (?)', [ids])
+    ? await db.query('SELECT id, full_name, role FROM employee_users WHERE is_active=1 AND id IN (?)', [ids])
     : [[]];
   const [existing] = await db.query(
-    'SELECT employee_id, employee_name FROM tech_project_members WHERE project_id = ?',
+    'SELECT m.employee_id, m.employee_name FROM tech_project_members m JOIN employee_users u ON u.id=m.employee_id AND u.is_active=1 WHERE m.project_id = ?',
     [projectId],
   );
   const have = new Map(existing.map((m) => [Number(m.employee_id), m.employee_name]));
@@ -1049,7 +1068,7 @@ router.get('/tasks/:id/history', async (req, res) => {
        ORDER BY id ASC`,
       [task.id, task.id],
     );
-    return res.json({ success: true, data: rows });
+    return res.json({ success: true, data: await visibleHistory(rows) });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -1065,7 +1084,7 @@ router.get('/projects/:id/history', async (req, res) => {
        WHERE h.project_id = ? ORDER BY h.id DESC LIMIT 300`,
       [ctx.project.id],
     );
-    return res.json({ success: true, data: rows });
+    return res.json({ success: true, data: await visibleHistory(rows) });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -1108,6 +1127,7 @@ router.get('/projects/:id/insights', async (req, res) => {
       `SELECT employee_name, status, today_plan, working_hours
        FROM day_plan_rows
        WHERE plan_date = CURDATE() AND client_name = ?
+         AND EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=1 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(day_plan_rows.employee_name)))
          AND today_plan LIKE '%[Tech Task #%'
        ORDER BY employee_name, id ASC`,
       [ctx.project.name],

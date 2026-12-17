@@ -67,9 +67,10 @@ async function list(req, res) {
     await require('../lib/employeeLifecycle').ensureLifecycle();
     const [profiles] = await db.query(`
       SELECT p.* FROM hrms_employee_profiles p
+      JOIN employee_users u ON u.id=p.employee_user_id AND u.is_active=1
       WHERE EXISTS (SELECT 1 FROM employee_employment_periods e WHERE e.employee_user_id=p.employee_user_id
         AND e.started_on<=? AND (e.ended_on IS NULL OR e.ended_on>=?))
-      ORDER BY full_name ASC
+      ORDER BY p.full_name ASC
     `, [date,date]);
 
     const userIds = profiles.map(function (row) { return row.employee_user_id; }).filter(Boolean);
@@ -629,6 +630,7 @@ async function liveOverview(req, res) {
     const [profiles] = await db.query(`
       SELECT p.id, p.employee_user_id, p.full_name, p.employee_code, p.work_mode
       FROM hrms_employee_profiles p
+      JOIN employee_users u ON u.id=p.employee_user_id AND u.is_active=1
       WHERE EXISTS (SELECT 1 FROM employee_employment_periods e WHERE e.employee_user_id=p.employee_user_id
         AND e.started_on<=? AND (e.ended_on IS NULL OR e.ended_on>=?))
     `, [date, date]);
@@ -755,6 +757,9 @@ async function routeHistory(req, res) {
     const date = String(req.query.date || policy.todayIstDate()).slice(0, 10);
     if (!employeeUserId) return fail(res, 400, 'Valid employeeUserId is required');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(res, 400, 'date must be YYYY-MM-DD');
+
+    const [[employee]] = await db.query('SELECT id FROM employee_users WHERE id=? AND is_active=1', [employeeUserId]);
+    if (!employee) return fail(res, 404, 'Employee not found');
 
     const [pings] = await db.query(
       `SELECT latitude, longitude, address, recorded_at
@@ -1028,6 +1033,7 @@ async function listHomeLocations(req, res) {
              h.approval_status, h.submitted_at, h.reviewed_at,
              h.rejection_reason, h.capture_source, h.accuracy_meters, p.full_name, p.employee_code
       FROM hrms_employee_home_locations h
+      JOIN employee_users u ON u.id=h.employee_user_id AND u.is_active=1
       LEFT JOIN hrms_employee_profiles p
         ON p.employee_user_id = h.employee_user_id
       ORDER BY
@@ -1365,6 +1371,7 @@ async function listFieldWaitingReasons(req, res) {
              p.full_name,
              p.employee_code
       FROM hrms_field_waiting_reasons w
+      JOIN employee_users u ON u.id=w.employee_user_id AND u.is_active=1
       LEFT JOIN hrms_employee_profiles p
         ON p.employee_user_id = w.employee_user_id
       ORDER BY w.waiting_detected_at DESC
@@ -1421,7 +1428,7 @@ async function monthlyReport(req, res) {
     const lastDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
 
     const [profiles] = await db.query(
-      `SELECT full_name, employee_code, work_mode FROM hrms_employee_profiles WHERE employee_user_id = ? LIMIT 1`,
+      `SELECT p.full_name, p.employee_code, p.work_mode FROM hrms_employee_profiles p JOIN employee_users u ON u.id=p.employee_user_id AND u.is_active=1 WHERE p.employee_user_id = ? LIMIT 1`,
       [employeeUserId]
     );
     if (!profiles.length) return fail(res, 404, 'Employee not found');

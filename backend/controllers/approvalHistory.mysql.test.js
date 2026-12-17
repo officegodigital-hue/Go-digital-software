@@ -14,8 +14,8 @@ test('approval date queries find archived ranges and never truncate a month at 2
     try {
       await db.query(`CREATE DATABASE \`${name}\``);
       await db.changeUser({ database: name });
-      await db.query('CREATE TABLE employee_users(id INT PRIMARY KEY, full_name VARCHAR(100), staff_id VARCHAR(30))');
-      await db.query("INSERT INTO employee_users VALUES(7,'Ravi','E7')");
+      await db.query('CREATE TABLE employee_users(id INT PRIMARY KEY, full_name VARCHAR(100), staff_id VARCHAR(30), is_active TINYINT NOT NULL)');
+      await db.query("INSERT INTO employee_users VALUES(7,'Ravi','E7',1)");
       await db.query(`CREATE TABLE attendance_permission_requests(id INT PRIMARY KEY, employee_id INT,
         request_type VARCHAR(30), request_date DATE, reason TEXT, status VARCHAR(20), created_at DATETIME,
         wfh_end_date DATE, home_latitude DOUBLE, home_longitude DOUBLE, home_accuracy_meters DOUBLE,
@@ -33,7 +33,8 @@ test('approval date queries find archived ranges and never truncate a month at 2
       vm.runInNewContext(fs.readFileSync(require.resolve('./hrmsApprovalsController'), 'utf8'), {
         module: moduleState, console, Date,
         require: p => p === '../config/db' ? db : p === '../lib/staffDirectory'
-          ? { STAFF: { name: 'full_name', id: 'id', staffCode: 'staff_id' }, quote: v => v, staffFrom: () => 'employee_users' } : {},
+          ? { STAFF: { name: 'full_name', id: 'id', staffCode: 'staff_id' }, quote: v => v, staffFrom: () => 'employee_users', activeCondition: alias => `${alias}.is_active=1` }
+          : p === '../lib/leaveSystem' ? { ensureLeaveTables: async () => {} } : {},
       });
       async function get(query) {
         let code = 200, body;

@@ -9,12 +9,16 @@ const query = async sql => {
   if (/FROM employee_employment_periods/.test(sql)) return [[{ employee_user_id: 7, started_on: '2020-01-01', ended_on: null }]];
   if (/FROM hrms_calendar_overrides/.test(sql)) return [[]];
   if (/FROM attendance_records/.test(sql)) return [[]];
-  if (/FROM employee_leaves/.test(sql)) return [[]];
+  if (/FROM employee_leaves/.test(sql)) {
+    if (!fixture.schemaReady) throw new Error('Leave schema was not prepared');
+    return [[]];
+  }
   throw new Error('Unexpected SQL: ' + sql);
 };
 require.cache[require.resolve('../config/db')] = { exports: { query } };
 require.cache[require.resolve('../lib/attendancePolicy')] = { exports: { TIME_ZONE: 'Asia/Kolkata', todayIstDate: () => '2026-12-31' } };
 require.cache[require.resolve('../lib/employeeLifecycle')] = { exports: { ensureLifecycle: async () => {} } };
+require.cache[require.resolve('../lib/leaveSystem')] = { exports: { ensureLeaveTables: async () => { fixture.schemaReady = true; } } };
 require.cache[require.resolve('../lib/calendarOverrides')] = { exports: {
   ensureCalendarOverrideTables: async () => {},
   effectiveOverrides: async () => new Map([[7, new Map(fixture.holidays)]]),
@@ -50,7 +54,7 @@ test('dashboard salary and deducted days come from the shared payroll result', a
     workingDays: 21, lopDays: 2.5, paidDays: 18.5, paidDaysToDate: 9.5, deductions: 4000,
     deductionsLabel: '₹4,000', netPayLabel: '₹29,600', earnedToDateLabel: '₹15,200' }];
   const [row] = await month();
-  assert.deepEqual(fixture.calculation, [2026, 10, '2026-12-31']);
+  assert.deepEqual(fixture.calculation, [2026, 10, '2026-12-31', { activeOnly: true }]);
   assert.equal(row.salary, '₹33,600');
   assert.equal(row.dailySalary, 1600);
   assert.equal(row.deductedDays, 2.5);
@@ -69,7 +73,7 @@ test('different selected months use their own payroll values', async () => {
   assert.equal(october.creditedDays, 2);
   fixture.payroll = [{ employeeUserId: 7, monthlySalary: 35000, dailyRate: 1400, lopDays: 3.5, paidDaysToDate: 4.5 }];
   const [row] = await month(11);
-  assert.deepEqual(fixture.calculation, [2026, 11, '2026-12-31']);
+  assert.deepEqual(fixture.calculation, [2026, 11, '2026-12-31', { activeOnly: true }]);
   assert.equal(row.dailySalary, 1400);
   assert.equal(row.deductedDays, 3.5);
   assert.equal(row.creditedDays, 4.5);

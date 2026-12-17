@@ -156,7 +156,7 @@ router.get('/', async (req, res) => {
       (SELECT f.followup_reason FROM bdop_client_followups f WHERE f.workflow_id=w.id AND f.completed_at IS NULL ORDER BY f.followup_at ASC LIMIT 1) AS next_followup_reason
       FROM bdop_client_workflows w LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id
       LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id
-      LEFT JOIN employee_users u ON u.id=w.claimed_by
+      LEFT JOIN employee_users u ON u.id=w.claimed_by AND u.is_active=1
       WHERE ((cc.id IS NOT NULL AND (cc.is_active=1 OR w.claimed_by IS NOT NULL)) OR (cc.id IS NULL AND c.is_active=1)) ${ownerClause}
       ORDER BY CASE w.status WHEN 'AVAILABLE' THEN 0 ELSE 1 END, w.updated_at DESC`, params);
     res.json({ success: true, data: rows });
@@ -207,7 +207,7 @@ router.post('/:id/access-requests', async (req, res) => {
 router.get('/access-requests/inbox', async (req,res) => {
   try { await ensureSchema();
     const params=isAdmin(req)?[]:[req.user.id]; const owner=isAdmin(req)?'':'WHERE r.owner_id=?';
-    const [rows]=await db.query(`SELECT r.*,w.bdop_client_id,COALESCE(cc.business_name,c.business_name) company_name,u.full_name requester_name FROM bdop_client_access_requests r JOIN bdop_client_workflows w ON w.id=r.workflow_id LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id LEFT JOIN employee_users u ON u.id=r.requester_id ${owner} ORDER BY r.created_at DESC`,params);
+    const [rows]=await db.query(`SELECT r.*,w.bdop_client_id,COALESCE(cc.business_name,c.business_name) company_name,u.full_name requester_name FROM bdop_client_access_requests r JOIN bdop_client_workflows w ON w.id=r.workflow_id LEFT JOIN bdop_source_clients c ON c.bdop_client_id=w.bdop_client_id LEFT JOIN bdop_canonical_clients cc ON cc.id=w.canonical_client_id JOIN employee_users u ON u.id=r.requester_id AND u.is_active=1 ${owner} ORDER BY r.created_at DESC`,params);
     return res.json({success:true,data:rows});
   } catch(error){return res.status(500).json({success:false,message:'Unable to load access requests.'});}
 });
@@ -241,7 +241,7 @@ router.get('/:id', async (req, res) => {
     const [[client]] = workflow.canonical_client_id
       ? await db.query('SELECT *,business_name AS company_name FROM bdop_canonical_clients WHERE id=?', [workflow.canonical_client_id])
       : await db.query('SELECT *,business_name AS company_name FROM bdop_source_clients WHERE bdop_client_id=?', [workflow.bdop_client_id]);
-    const [activities] = await db.query('SELECT a.*,u.full_name FROM bdop_client_activities a LEFT JOIN employee_users u ON u.id=a.employee_id WHERE workflow_id=? ORDER BY created_at DESC', [workflow.id]);
+    const [activities] = await db.query('SELECT a.*,u.full_name FROM bdop_client_activities a JOIN employee_users u ON u.id=a.employee_id AND u.is_active=1 WHERE workflow_id=? ORDER BY created_at DESC', [workflow.id]);
     const [followups] = await db.query('SELECT * FROM bdop_client_followups WHERE workflow_id=? ORDER BY followup_at DESC', [workflow.id]);
     const [sourceReferences] = workflow.canonical_client_id
       ? await db.query('SELECT source_type,external_id,source_status,is_active,is_eligible FROM bdop_source_references WHERE canonical_client_id=? ORDER BY source_type,external_id', [workflow.canonical_client_id])

@@ -94,11 +94,11 @@ async function calendar(req, res) {
       `SELECT o.id, DATE_FORMAT(o.work_date, '%Y-%m-%d') AS date, o.status, o.scope,
               o.scope_type AS scopeType, o.department, o.reason,
               o.notify_employees AS notifyEmployees, o.updated_at AS savedAt,
-              GROUP_CONCAT(t.employee_id ORDER BY t.employee_id) AS employeeIds,
-              GROUP_CONCAT(COALESCE(u.full_name, '') ORDER BY t.employee_id SEPARATOR '||') AS employeeNames
+              GROUP_CONCAT(u.id ORDER BY u.id) AS employeeIds,
+              GROUP_CONCAT(u.full_name ORDER BY u.id SEPARATOR '||') AS employeeNames
          FROM hrms_calendar_overrides o
          LEFT JOIN hrms_calendar_override_targets t ON t.override_id = o.id
-         LEFT JOIN employee_users u ON u.id = t.employee_id
+         LEFT JOIN employee_users u ON u.id = t.employee_id AND u.is_active = 1
         GROUP BY o.id ORDER BY o.work_date, o.id`
     );
     const normalized = overrides.map((row) => {
@@ -213,6 +213,7 @@ async function monthView(req, res) {
       return fail(res, 400, 'year and month (1-12) are required');
     }
 
+    await require('../lib/leaveSystem').ensureLeaveTables(db);
     await require('../lib/employeeLifecycle').ensureLifecycle();
     const [employmentPeriods] = await db.query('SELECT * FROM employee_employment_periods');
     const payrollRules = await payrollPolicy();
@@ -237,7 +238,7 @@ async function monthView(req, res) {
       LEFT JOIN hrms_employee_profiles AS profile
         ON profile.employee_user_id = employee.id
       WHERE employee.user_type = 'employee'
-        AND (employee.is_active = 1 OR EXISTS (SELECT 1 FROM employee_employment_periods p WHERE p.employee_user_id=employee.id AND p.started_on<='${end}' AND p.ended_on>='${start}'))
+        AND employee.is_active = 1
       ORDER BY employee.full_name ASC
     `);
 
@@ -249,7 +250,7 @@ async function monthView(req, res) {
     // This is the same live calculation used by the Payroll and Employee
     // Salary screens.  The dashboard only renders calendar marks itself;
     // every salary number comes from this one shared source of truth.
-    const payrollRows = await computeRows(year, month, today);
+    const payrollRows = await computeRows(year, month, today, { activeOnly: true });
     const payrollByEmployee = new Map(
       payrollRows.map((row) => [Number(row.employeeUserId), row])
     );

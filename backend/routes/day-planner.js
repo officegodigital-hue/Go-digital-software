@@ -7,6 +7,20 @@ const { createNotification } = require('./notifications');
 const { syncDayPlanStatus, localDay } = require('../lib/dayPlanSync');
 const workspaceTasks = require('./workspaceTasks');
 
+// The planner also exposes direct links by employee name. Keep former staff
+// hidden there even when a saved link is opened after deactivation.
+router.use(async (req, res, next) => {
+  if (req.method !== 'GET') return next();
+  const match = /^\/(?:today|status|month-history|total-working-hours|progress)\/([^/]+)/.exec(req.path);
+  const name = match ? decodeURIComponent(match[1]) : req.path === '/' ? req.query.employeeName : null;
+  if (!name) return next();
+  try {
+    const [[inactive]] = await db.query('SELECT id FROM employee_users WHERE is_active=0 AND LOWER(TRIM(full_name))=LOWER(TRIM(?)) LIMIT 1', [name]);
+    if (inactive) return res.status(404).json({ success: false, message: 'Employee not found' });
+    return next();
+  } catch (error) { return next(error); }
+});
+
 let submissionPeriodColumnReady;
 async function ensureSubmissionPeriodColumn() {
   if (!submissionPeriodColumnReady) {
@@ -917,9 +931,10 @@ router.get('/submissions', async (req, res) => {
           END AS attendanceStatus
       FROM employee_users e
       LEFT JOIN attendance_records ar ON ar.employee_id = e.id AND ar.attendance_date = ?
-      -- This is the complete company planner. Do not omit people because an
-      -- account is inactive, has Admin access, or has a legacy/null active
-      -- flag: the admin must be able to see every employee's report.
+      WHERE e.is_active = 1
+        AND EXISTS (SELECT 1 FROM employee_application_access ea
+          WHERE ea.employee_id=e.id AND ea.application='task_manager'
+            AND LOWER(TRIM(ea.access_type))='employee')
       ORDER BY e.full_name
       `,
       [targetDate]
@@ -961,7 +976,7 @@ router.get('/submissions', async (req, res) => {
     return res.json({
       success: true,
       employees,
-      submissions: submissions.map((row) => ({
+      submissions: submissions.filter((row) => employees.some((employee) => employee.fullName === row.employeeName)).map((row) => ({
         employeeName: row.employeeName,
         submitted: row.submitted == 1,
         total_working_secs: liveByEmployee.get(row.employeeName) ?? row.total_working_secs ?? 0,
@@ -998,6 +1013,9 @@ router.get('/admin/day-planner/submissions', async (req, res) => {
           user_type AS userType
       FROM employee_users
       WHERE is_active = 1
+        AND EXISTS (SELECT 1 FROM employee_application_access ea
+          WHERE ea.employee_id=employee_users.id AND ea.application='task_manager'
+            AND LOWER(TRIM(ea.access_type))='employee')
       ORDER BY full_name
       `
     );
@@ -1023,7 +1041,7 @@ router.get('/admin/day-planner/submissions', async (req, res) => {
     return res.json({
       success: true,
       employees,
-      submissions: submissions.map((row) => ({
+      submissions: submissions.filter((row) => employees.some((employee) => employee.fullName === row.employeeName)).map((row) => ({
         employeeName: row.employeeName,
         submitted: row.submitted == 1
       }))

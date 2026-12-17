@@ -158,7 +158,7 @@ router.get('/all-for-credentials', authenticateToken, async (req, res) => {
       `SELECT c.*, 
               COALESCE(eu.full_name, 'Main Admin') AS created_by_name
        FROM clients c
-       LEFT JOIN employee_users eu ON c.created_by = eu.id
+       LEFT JOIN employee_users eu ON c.created_by = eu.id AND eu.is_active=1
        WHERE c.is_active = 1 OR c.is_active IS NULL
        ORDER BY c.company_name ASC`
     );
@@ -217,7 +217,7 @@ router.get('/', authenticateToken, async (req, res) => {
       SELECT c.*, 
              COALESCE(eu.full_name, 'Main Admin') AS created_by_name
       FROM clients c
-      LEFT JOIN employee_users eu ON c.created_by = eu.id
+      LEFT JOIN employee_users eu ON c.created_by = eu.id AND eu.is_active=1
     `;
     let queryParams = [];
 

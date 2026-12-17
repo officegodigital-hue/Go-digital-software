@@ -162,7 +162,10 @@ function monthOptions(today) {
 }
 
 async function computeRows(year, month, today, options = {}) {
-  if (!options.skipSetup) await ensureLifecycle();
+  if (!options.skipSetup) {
+    await require('../lib/leaveSystem').ensureLeaveTables(db);
+    await ensureLifecycle();
+  }
   const executor = options.connection || db;
   const configuredPolicy = await payrollPolicy(executor, options.skipSetup);
   const weeklyOff = new Set(configuredPolicy.weeklyOffDays);
@@ -174,7 +177,7 @@ async function computeRows(year, month, today, options = {}) {
   const [profiles] = await executor.query(`
     SELECT p.*, u.is_active, u.created_at AS account_created_at, u.date_of_joining AS joining_date, COALESCE(NULLIF(p.department, ''), u.role, '') AS calendar_department
     FROM hrms_employee_profiles p JOIN employee_users u ON u.id = p.employee_user_id
-    WHERE ${options.employeeId ? 'p.employee_user_id=?' : '1=1'}
+    WHERE ${options.employeeId ? 'p.employee_user_id=?' : '1=1'} ${options.activeOnly ? 'AND u.is_active=1' : ''}
     ORDER BY p.full_name ASC
   `, options.employeeId ? [options.employeeId] : []);
 
@@ -519,7 +522,7 @@ async function list(req, res) {
     if (parsed.error) return fail(res, 400, parsed.error);
     const employee = String(req.query.employee || '').trim();
     const status = String(req.query.status || '').trim();
-    const allItems = await computeRows(parsed.year, parsed.month, parsed.today);
+    const allItems = await computeRows(parsed.year, parsed.month, parsed.today, { activeOnly: true });
     let items = req.query.view === 'settlements' ? allItems.filter(item => item.settlement) : allItems;
     if (employee && employee !== 'All Employees') {
       items = items.filter(function (item) { return item.name === employee; });
@@ -584,7 +587,7 @@ async function generatePayrollRun(year, month, today, employeeId = null) {
       WHERE pi.status != 'paid'
         AND (pi.employee_user_id IS NULL OR pi.employee_user_id != ep.employee_user_id)
     `);
-    const allItems = (await computeRows(year, month, today)).filter(item => !employeeId || Number(item.employeeUserId) === employeeId);
+    const allItems = (await computeRows(year, month, today, { activeOnly: true })).filter(item => !employeeId || Number(item.employeeUserId) === employeeId);
     const items = allItems.filter(function (item) { return Number(item.monthlySalary) > 0 && !item.integrityError && item.employeeUserId; });
     for (const candidate of items) {
       if (candidate.status === 'Paid') continue;
@@ -592,7 +595,7 @@ async function generatePayrollRun(year, month, today, employeeId = null) {
       try {
       await connection.beginTransaction();
       await require('../lib/employeeLifecycle').account(connection,candidate.employeeUserId,true);
-      const item=(await computeRows(year,month,today,{connection,skipSetup:true,employeeId:candidate.employeeUserId}))
+      const item=(await computeRows(year,month,today,{connection,skipSetup:true,employeeId:candidate.employeeUserId,activeOnly:true}))
         .find(p=>Number(p.profileId)===Number(candidate.profileId));
       if (!item || item.status==='Paid' || item.integrityError) { await connection.commit();continue; }
       await connection.query(
@@ -631,7 +634,7 @@ async function generatePayrollRun(year, month, today, employeeId = null) {
       await connection.commit();
       } catch(error) { await connection.rollback();throw error; } finally { connection.release(); }
     }
-    const refreshed = await computeRows(year, month, today);
+    const refreshed = await computeRows(year, month, today, { activeOnly: true });
     return {
       year: year,
       month: month,

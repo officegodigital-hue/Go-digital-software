@@ -38,3 +38,9 @@ test('records endpoint uses the existing authentication and admin guards', () =>
   assert.equal(recordRoute.handlers[0][0], authenticate);
   assert.equal(recordRoute.handlers[0][1], admin);
 });
+
+test('attendance employee records request only returns currently active staff', async () => {
+  let query;
+  await listEmployeeRecords({ query: async sql => { query = sql; return [[]]; } }, { activeOnly: true });
+  assert.match(query, /WHERE u\.is_active=1 AND e\.id IS NOT NULL/);
+});

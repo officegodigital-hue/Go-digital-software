@@ -163,6 +163,7 @@ router.get('/', async (req, res) => {
       LEFT JOIN manager_review mr
         ON mr.tracking_item_id = tti.id
       WHERE tti.status = 'COMPLETED'
+        AND EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=1 AND (u.id=tl.employee_id OR (tl.employee_id IS NULL AND LOWER(TRIM(u.full_name))=LOWER(TRIM(tl.employee_name)))))
         AND DATE(COALESCE(tti.complete_time, tti.submit_date, tti.created_at)) = ?
         AND c.is_active = 1
       ORDER BY tti.updated_at DESC
@@ -221,6 +222,7 @@ router.get('/task-status/:employeeName', async (req, res) => {
 
       WHERE
           tl.employee_name = ?
+          AND EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=1 AND (u.id=tl.employee_id OR (tl.employee_id IS NULL AND LOWER(TRIM(u.full_name))=LOWER(TRIM(tl.employee_name)))))
           AND tti.status = 'COMPLETED'
           AND c.is_active = 1
 

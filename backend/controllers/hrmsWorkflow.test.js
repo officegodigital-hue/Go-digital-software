@@ -16,7 +16,7 @@ for(const status of ['approved','rejected'])test(`admin ${status} decision updat
   }},
   '../lib/attendancePolicy':policy,
   '../lib/staffDirectory':{STAFF:{name:'full_name',id:'id',staffCode:'staff_id'},quote:x=>x,staffFrom:()=> 'employee_users'},
-  '../lib/leaveSystem':{reconcileApprovedAbsences:async()=>{reconciled++;}},
+  '../lib/leaveSystem':{ensureLeaveTables:async()=>{},reconcileApprovedAbsences:async()=>{reconciled++;}},
  });
  const res=response();await controller.review({params:{id:8},user:{id:1},body:{status}},res);
  assert.equal(res.code,200);assert.equal(res.body.success,true);

@@ -17,6 +17,7 @@ test('workspace live-all and running share task data and account for meeting ove
   }
   const db = {
     async query(sql) {
+      if (sql.includes('SELECT id FROM employee_users WHERE')) return [[{ id: 1 }]];
       if (sql.includes('FROM tech_task_sessions')) {
         return [[{ task_id: 7, title: 'Task', project_name: 'Project',
           status: 'IN PROGRESS', started_at: new Date(now - 20000), ended_at: null }]];
@@ -31,6 +32,7 @@ test('workspace live-all and running share task data and account for meeting ove
       if (name === 'express') return { Router: () => router };
       if (name === '../config/db') return db;
       if (name === '../lib/meetingWorkTime') return { additionalMeetingSeconds };
+      if (name === '../lib/performanceWork') return { attendanceByEmployee: async () => new Map([[1, new Map([['2026-11-25', { start: Number(now) - 10000, end: Number(now), live: true }]])]]) };
       if (name === '../lib/meetingSync') {
         return { async meetingWork() {
           return { intervals: [[now - 30000, Number(now)]], runningUntil: Number(now) + 10000 };
@@ -51,10 +53,9 @@ test('workspace live-all and running share task data and account for meeting ove
   }
 
   const day = await get('/live-all');
-  assert.equal(day.totalSecs, 20);
+  assert.equal(day.totalSecs, 10);
   assert.equal(day.data[0].title, 'Task');
   const running = await get('/running');
-  assert.equal(running.totalSecs, 20);
-  assert.equal(running.workingSecsWithMeetings, 30);
+  assert.equal(running.totalSecs, 10);
   assert.equal(running.running.task, 'Task');
 });

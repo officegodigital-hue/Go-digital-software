@@ -8,6 +8,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:flutter/services.dart';
 import '../../services/api_config.dart';
+import '../../services/named_pdf_print.dart';
 import 'dart:async';
 import 'package:provider/provider.dart';
 import '../../services/auth_service.dart';
@@ -31,12 +32,12 @@ class _InvoiceItemRow {
     String tax = '0.00',
     String discount = '0.00',
     String paid = '0.00',
-  })  : descriptionCtrl = TextEditingController(text: description),
-        rateCtrl = TextEditingController(text: rate),
-        qtyCtrl = TextEditingController(text: qty),
-        taxCtrl = TextEditingController(text: tax),
-        discountCtrl = TextEditingController(text: discount),
-        paidCtrl = TextEditingController(text: paid);
+  }) : descriptionCtrl = TextEditingController(text: description),
+       rateCtrl = TextEditingController(text: rate),
+       qtyCtrl = TextEditingController(text: qty),
+       taxCtrl = TextEditingController(text: tax),
+       discountCtrl = TextEditingController(text: discount),
+       paidCtrl = TextEditingController(text: paid);
 
   void dispose() {
     descriptionCtrl.dispose();
@@ -83,21 +84,22 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
 
   final LayerLink _clientLayer = LayerLink();
   final LayerLink _clientLayerLink = LayerLink();
-OverlayEntry? _clientOverlay;
+  OverlayEntry? _clientOverlay;
 
-  
-// Checkboxes for Print inclusion
+  // Checkboxes for Print inclusion
   bool _includeNotes = false;
   bool _includeTerms = false;
 
   final notesController = TextEditingController(
-    text: "All the prices mentioned above are:\n"
-          "• Excluding GST\n"
-          "• Above the price are one month maintenance",
+    text:
+        "All the prices mentioned above are:\n"
+        "• Excluding GST\n"
+        "• Above the price are one month maintenance",
   );
-  
+
   final termsController = TextEditingController(
-    text: '• Project development only\n• 50% advance required\n• No refund after approval',
+    text:
+        '• Project development only\n• 50% advance required\n• No refund after approval',
   );
   bool agreedToTerms = false;
   bool includeGST = true;
@@ -130,34 +132,31 @@ OverlayEntry? _clientOverlay;
 
   late List<_InvoiceItemRow> _items;
 
+  @override
+  void initState() {
+    super.initState();
 
-@override
-void initState() {
-  super.initState();
+    _items = [_InvoiceItemRow(isPackageRow: true)];
 
-  _items = [_InvoiceItemRow(isPackageRow: true)];
+    final now = DateTime.now();
 
-  final now = DateTime.now();
+    dateController.text = DateFormat('dd/MM/yyyy').format(now);
 
-  dateController.text =
-      DateFormat('dd/MM/yyyy').format(now);
+    maintenanceDateController.text = DateFormat(
+      'dd/MM/yyyy',
+    ).format(now.add(const Duration(days: 30)));
 
-  maintenanceDateController.text =
-      DateFormat('dd/MM/yyyy')
-          .format(now.add(const Duration(days: 30)));
+    _fetchPackages();
 
-  _fetchPackages();
+    _fetchNextInvoiceNumber();
 
-  _fetchNextInvoiceNumber();
+    _invoiceId = widget.invoiceId;
+    _viewOnly = widget.viewOnly;
 
-  _invoiceId = widget.invoiceId;
-  _viewOnly = widget.viewOnly;
-
-  if (_invoiceId != null) {
-    _loadExistingInvoice(_invoiceId!);
+    if (_invoiceId != null) {
+      _loadExistingInvoice(_invoiceId!);
+    }
   }
-}
-
 
   @override
   void didChangeDependencies() {
@@ -193,60 +192,60 @@ void initState() {
     discountController.dispose();
     notesController.dispose();
     termsController.dispose();
-     _clientOverlay?.remove();
-  _clientOverlay = null;
+    _clientOverlay?.remove();
+    _clientOverlay = null;
     super.dispose();
   }
 
   void _showClientOverlay() {
-  _clientOverlay?.remove();
+    _clientOverlay?.remove();
 
-  _clientOverlay = OverlayEntry(
-    builder: (context) => Positioned(
-      width: 320, // TextField width
-      child: CompositedTransformFollower(
-        link: _clientLayerLink,
-        showWhenUnlinked: false,
-        offset: const Offset(0, 52),
-        child: Material(
-          elevation: 12,
-          borderRadius: BorderRadius.circular(8),
-          child: Container(
-            constraints: const BoxConstraints(maxHeight: 220),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Color(0xFFE2E8F0)),
-            ),
-            child: ListView.builder(
-              padding: EdgeInsets.zero,
-              shrinkWrap: true,
-              itemCount: _clients.length,
-              itemBuilder: (context, index) {
-                final client = _clients[index];
+    _clientOverlay = OverlayEntry(
+      builder: (context) => Positioned(
+        width: 320, // TextField width
+        child: CompositedTransformFollower(
+          link: _clientLayerLink,
+          showWhenUnlinked: false,
+          offset: const Offset(0, 52),
+          child: Material(
+            elevation: 12,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              constraints: const BoxConstraints(maxHeight: 220),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Color(0xFFE2E8F0)),
+              ),
+              child: ListView.builder(
+                padding: EdgeInsets.zero,
+                shrinkWrap: true,
+                itemCount: _clients.length,
+                itemBuilder: (context, index) {
+                  final client = _clients[index];
 
-                return ListTile(
-                  title: Text(client['company_name'] ?? ''),
-                  onTap: () {
-                    _selectClient(client);
-                    _hideClientOverlay();
-                  },
-                );
-              },
+                  return ListTile(
+                    title: Text(client['company_name'] ?? ''),
+                    onTap: () {
+                      _selectClient(client);
+                      _hideClientOverlay();
+                    },
+                  );
+                },
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
 
-  Overlay.of(context).insert(_clientOverlay!);
-}
+    Overlay.of(context).insert(_clientOverlay!);
+  }
 
-void _hideClientOverlay() {
-  _clientOverlay?.remove();
-  _clientOverlay = null;
-}
+  void _hideClientOverlay() {
+    _clientOverlay?.remove();
+    _clientOverlay = null;
+  }
 
   Future<void> _fetchPackages() async {
     try {
@@ -265,76 +264,70 @@ void _hideClientOverlay() {
     }
   }
 
-Future<void> _fetchNextInvoiceNumber() async {
-  try {
-    final currentDateText = dateController.text.isNotEmpty
-        ? dateController.text
-        : DateFormat('dd/MM/yyyy').format(DateTime.now());
+  Future<void> _fetchNextInvoiceNumber() async {
+    try {
+      final currentDateText = dateController.text.isNotEmpty
+          ? dateController.text
+          : DateFormat('dd/MM/yyyy').format(DateTime.now());
 
-    final url =
-        '$_baseUrl/invoices/next-number'
-        '?mode=daily'
-        '&date=${Uri.encodeComponent(currentDateText)}';
+      final url =
+          '$_baseUrl/invoices/next-number'
+          '?mode=daily'
+          '&date=${Uri.encodeComponent(currentDateText)}';
 
-    print('NEXT INVOICE URL: $url');
+      print('NEXT INVOICE URL: $url');
 
-    // ✅ This endpoint is protected by authenticateToken on the backend,
-    // so it must send the auth token like every other API call here.
-    // Without it, the request gets a 401, falls into the catch block,
-    // and the invoice number field is left blank.
-    final authService = Provider.of<AuthService>(context, listen: false);
-    final token = authService.token;
+      // ✅ This endpoint is protected by authenticateToken on the backend,
+      // so it must send the auth token like every other API call here.
+      // Without it, the request gets a 401, falls into the catch block,
+      // and the invoice number field is left blank.
+      final authService = Provider.of<AuthService>(context, listen: false);
+      final token = authService.token;
 
-    final response = await http.get(
-      Uri.parse(url),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-    );
-
-    print('NEXT INVOICE STATUS: ${response.statusCode}');
-    print('NEXT INVOICE BODY: ${response.body}');
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Invoice API failed: ${response.statusCode}',
+      final response = await http.get(
+        Uri.parse(url),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
       );
+
+      print('NEXT INVOICE STATUS: ${response.statusCode}');
+      print('NEXT INVOICE BODY: ${response.body}');
+
+      if (response.statusCode != 200) {
+        throw Exception('Invoice API failed: ${response.statusCode}');
+      }
+
+      final body = jsonDecode(response.body);
+
+      final invoiceNo =
+          body['data']?['invoiceNo'] ??
+          body['data']?['invoice_no'] ??
+          body['invoiceNo'] ??
+          body['invoice_no'];
+
+      print('FINAL INVOICE NUMBER: $invoiceNo');
+
+      if (invoiceNo == null || invoiceNo.toString().trim().isEmpty) {
+        throw Exception('Backend returned empty invoice number');
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        invoiceNoController.text = invoiceNo.toString().trim();
+      });
+    } catch (e) {
+      print('FETCH NEXT INVOICE ERROR: $e');
+
+      if (!mounted) return;
+
+      setState(() {
+        invoiceNoController.text = '';
+      });
     }
-
-    final body = jsonDecode(response.body);
-
-    final invoiceNo =
-        body['data']?['invoiceNo'] ??
-        body['data']?['invoice_no'] ??
-        body['invoiceNo'] ??
-        body['invoice_no'];
-
-    print('FINAL INVOICE NUMBER: $invoiceNo');
-
-    if (invoiceNo == null ||
-        invoiceNo.toString().trim().isEmpty) {
-      throw Exception(
-        'Backend returned empty invoice number',
-      );
-    }
-
-    if (!mounted) return;
-
-    setState(() {
-      invoiceNoController.text =
-          invoiceNo.toString().trim();
-    });
-  } catch (e) {
-    print('FETCH NEXT INVOICE ERROR: $e');
-
-    if (!mounted) return;
-
-    setState(() {
-      invoiceNoController.text = '';
-    });
   }
-}
 
   Future<void> _loadExistingInvoice(int id) async {
     setState(() => _loadingExisting = true);
@@ -363,22 +356,34 @@ Future<void> _fetchNextInvoiceNumber() async {
 
         final List<_InvoiceItemRow> loadedItems = [];
         for (final it in (data['items'] as List)) {
-          loadedItems.add(_InvoiceItemRow(
-            isPackageRow: it['package_id'] != null,
-            packageId: it['package_id'],
-            description: it['description'] ?? '',
-            rate: double.tryParse(it['rate'].toString())?.toStringAsFixed(2) ?? '0.00',
-            qty: (it['qty'] ?? 1).toString(),
-            // tax: double.tryParse(it['tax']?.toString() ?? '18.00')?.toStringAsFixed(2) ?? '18.00',
-            tax: double.tryParse(
-  it['tax_percent']?.toString() ?? '0.00'
-)?.toStringAsFixed(2) ?? '0.00',
-            // discount: double.tryParse(it['discount']?.toString() ?? '0.00')?.toStringAsFixed(2) ?? '0.00',
-            discount: double.tryParse(
-  it['discount_amount']?.toString() ?? '0.00'
-)?.toStringAsFixed(2) ?? '0.00',
-            paid: double.tryParse(it['paid_amount'].toString())?.toStringAsFixed(2) ?? '0.00',
-          ));
+          loadedItems.add(
+            _InvoiceItemRow(
+              isPackageRow: it['package_id'] != null,
+              packageId: it['package_id'],
+              description: it['description'] ?? '',
+              rate:
+                  double.tryParse(it['rate'].toString())?.toStringAsFixed(2) ??
+                  '0.00',
+              qty: (it['qty'] ?? 1).toString(),
+              // tax: double.tryParse(it['tax']?.toString() ?? '18.00')?.toStringAsFixed(2) ?? '18.00',
+              tax:
+                  double.tryParse(
+                    it['tax_percent']?.toString() ?? '0.00',
+                  )?.toStringAsFixed(2) ??
+                  '0.00',
+              // discount: double.tryParse(it['discount']?.toString() ?? '0.00')?.toStringAsFixed(2) ?? '0.00',
+              discount:
+                  double.tryParse(
+                    it['discount_amount']?.toString() ?? '0.00',
+                  )?.toStringAsFixed(2) ??
+                  '0.00',
+              paid:
+                  double.tryParse(
+                    it['paid_amount'].toString(),
+                  )?.toStringAsFixed(2) ??
+                  '0.00',
+            ),
+          );
         }
 
         setState(() {
@@ -391,8 +396,12 @@ Future<void> _fetchNextInvoiceNumber() async {
           notesController.text = data['notes'] ?? '';
           termsController.text = data['terms'] ?? termsController.text;
           includeGST = data['include_gst'] == 1 || data['include_gst'] == true;
-          _items = loadedItems.isNotEmpty ? loadedItems : [_InvoiceItemRow(isPackageRow: true)];
-          _paymentHistory = List<Map<String, dynamic>>.from(data['payments'] ?? []);
+          _items = loadedItems.isNotEmpty
+              ? loadedItems
+              : [_InvoiceItemRow(isPackageRow: true)];
+          _paymentHistory = List<Map<String, dynamic>>.from(
+            data['payments'] ?? [],
+          );
           _previousPaidByRow.clear();
           _directPaymentMismatch = false;
           if (!_viewOnly && loadedItems.length == 1) {
@@ -401,7 +410,10 @@ Future<void> _fetchNextInvoiceNumber() async {
                 double.tryParse('${data['paid_amount'] ?? 0}') ?? 0.0;
             // The saved invoice and Payment History must agree before new payments.
             final historicalTotals = _paymentHistory
-                .map((p) => double.tryParse('${p['paid_total_amount'] ?? 0}') ?? 0.0)
+                .map(
+                  (p) =>
+                      double.tryParse('${p['paid_total_amount'] ?? 0}') ?? 0.0,
+                )
                 .toList();
             final historicalPrevious = historicalTotals.isEmpty
                 ? invoicePrevious
@@ -422,7 +434,8 @@ Future<void> _fetchNextInvoiceNumber() async {
     }
   }
 
-  double _parseAmount(String text) => double.tryParse(text.replaceAll(',', '')) ?? 0.0;
+  double _parseAmount(String text) =>
+      double.tryParse(text.replaceAll(',', '')) ?? 0.0;
 
   String _extractRateFromPrice(String price) {
     final digits = price.replaceAll(RegExp(r'[^0-9.]'), '');
@@ -431,7 +444,10 @@ Future<void> _fetchNextInvoiceNumber() async {
   }
 
   void _onPackageSelected(_InvoiceItemRow row, int packageId) {
-    final pkg = _packages.firstWhere((p) => p['id'] == packageId, orElse: () => {});
+    final pkg = _packages.firstWhere(
+      (p) => p['id'] == packageId,
+      orElse: () => {},
+    );
     if (pkg.isEmpty) return;
 
     final features = (pkg['features'] as List?)?.cast<String>() ?? [];
@@ -440,10 +456,12 @@ Future<void> _fetchNextInvoiceNumber() async {
     setState(() {
       row.packageId = packageId;
       final packageTitle = pkg['title'] ?? '';
-      row.descriptionCtrl.text = featuresList.isEmpty 
-          ? packageTitle 
+      row.descriptionCtrl.text = featuresList.isEmpty
+          ? packageTitle
           : '$packageTitle\n• $featuresList';
-      row.rateCtrl.text = _extractRateFromPrice(pkg['price']?.toString() ?? '0');
+      row.rateCtrl.text = _extractRateFromPrice(
+        pkg['price']?.toString() ?? '0',
+      );
     });
   }
 
@@ -475,51 +493,51 @@ Future<void> _fetchNextInvoiceNumber() async {
   //   return taxable + taxAmt;
   // }
 
-//   double _rowAmount(_InvoiceItemRow row) {
-//   final rate = _parseAmount(row.rateCtrl.text);
-//   final qty = int.tryParse(row.qtyCtrl.text) ?? 1;
-//   final taxPct = _parseAmount(row.taxCtrl.text);
+  //   double _rowAmount(_InvoiceItemRow row) {
+  //   final rate = _parseAmount(row.rateCtrl.text);
+  //   final qty = int.tryParse(row.qtyCtrl.text) ?? 1;
+  //   final taxPct = _parseAmount(row.taxCtrl.text);
 
-//   // Discount is Amount (₹), NOT %
-//   final discountAmt = _parseAmount(row.discountCtrl.text);
+  //   // Discount is Amount (₹), NOT %
+  //   final discountAmt = _parseAmount(row.discountCtrl.text);
 
-//   final base = rate * qty;
-//   final taxAmt = base * (taxPct / 100);
+  //   final base = rate * qty;
+  //   final taxAmt = base * (taxPct / 100);
 
-//   double amount = base + taxAmt - discountAmt;
+  //   double amount = base + taxAmt - discountAmt;
 
-//   if (amount < 0) amount = 0;
+  //   if (amount < 0) amount = 0;
 
-//   return amount;
-// }
+  //   return amount;
+  // }
 
-// double _rowAmount(_InvoiceItemRow row) {
-//   final rate = _parseAmount(row.rateCtrl.text);
-//   final qty = int.tryParse(row.qtyCtrl.text) ?? 1;
-//   final taxPct = _parseAmount(row.taxCtrl.text);
-//   //final discountAmt = _parseAmount(row.discountCtrl.text);
+  // double _rowAmount(_InvoiceItemRow row) {
+  //   final rate = _parseAmount(row.rateCtrl.text);
+  //   final qty = int.tryParse(row.qtyCtrl.text) ?? 1;
+  //   final taxPct = _parseAmount(row.taxCtrl.text);
+  //   //final discountAmt = _parseAmount(row.discountCtrl.text);
 
-//   final base = rate * qty;
-//   final taxAmt = includeGST ? (base * (taxPct / 100)) : 0.0;
+  //   final base = rate * qty;
+  //   final taxAmt = includeGST ? (base * (taxPct / 100)) : 0.0;
 
-//   // double amount = base + taxAmt - discountAmt;
-//   // if (amount < 0) amount = 0;
+  //   // double amount = base + taxAmt - discountAmt;
+  //   // if (amount < 0) amount = 0;
 
-//   // return amount;
+  //   // return amount;
 
-//    return base + taxAmt;
-// }
+  //    return base + taxAmt;
+  // }
 
-double _rowAmount(_InvoiceItemRow row) {
-  final rate = _parseAmount(row.rateCtrl.text);
-  final qty = int.tryParse(row.qtyCtrl.text) ?? 1;
-  final taxPct = _parseAmount(row.taxCtrl.text);
+  double _rowAmount(_InvoiceItemRow row) {
+    final rate = _parseAmount(row.rateCtrl.text);
+    final qty = int.tryParse(row.qtyCtrl.text) ?? 1;
+    final taxPct = _parseAmount(row.taxCtrl.text);
 
-  final base = rate * qty;
-  final taxAmt = includeGST ? (base * (taxPct / 100)) : 0.0;
+    final base = rate * qty;
+    final taxAmt = includeGST ? (base * (taxPct / 100)) : 0.0;
 
-  return base + taxAmt;
-}
+    return base + taxAmt;
+  }
 
   // double _rowPending(_InvoiceItemRow row) {
   //   final amount = _rowAmount(row);
@@ -528,15 +546,15 @@ double _rowAmount(_InvoiceItemRow row) {
   //   return pending < 0 ? 0 : pending;
   // }
 
-double _rowPending(_InvoiceItemRow row) {
-  final amount = _rowAmount(row);
-  final discount = _parseAmount(row.discountCtrl.text);
-  final paid = _cumulativePaid(row);
+  double _rowPending(_InvoiceItemRow row) {
+    final amount = _rowAmount(row);
+    final discount = _parseAmount(row.discountCtrl.text);
+    final paid = _cumulativePaid(row);
 
-  final pending = amount - discount - paid;
+    final pending = amount - discount - paid;
 
-  return pending < 0 ? 0 : pending;
-}
+    return pending < 0 ? 0 : pending;
+  }
 
   double _calculateTotalPending() {
     double totalPending = 0;
@@ -546,12 +564,21 @@ double _rowPending(_InvoiceItemRow row) {
     return totalPending;
   }
 
-  Future<bool> _saveInvoice(double subtotal, double discount, double tax, double total, double paid, double balance) async {
+  Future<bool> _saveInvoice(
+    double subtotal,
+    double discount,
+    double tax,
+    double total,
+    double paid,
+    double balance,
+  ) async {
     if (_directPaymentMismatch && _invoiceId != null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Saved Paid values disagree with Payment History. No payment saved; reconcile this invoice first.'),
+            content: Text(
+              'Saved Paid values disagree with Payment History. No payment saved; reconcile this invoice first.',
+            ),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -562,17 +589,21 @@ double _rowPending(_InvoiceItemRow row) {
     final authService = Provider.of<AuthService>(context, listen: false);
     final token = authService.token;
 
-    final items = _items.map((row) => {
-      "packageId": row.packageId,
-      "description": row.descriptionCtrl.text.trim(),
-      "qty": int.tryParse(row.qtyCtrl.text) ?? 1,
-      "rate": _parseAmount(row.rateCtrl.text),
-      "tax": _parseAmount(row.taxCtrl.text),
-      "discount": _parseAmount(row.discountCtrl.text),
-      "amount": _rowAmount(row),
-      "paidAmount": _cumulativePaid(row),
-      "pendingAmount": _rowPending(row),
-    }).toList();
+    final items = _items
+        .map(
+          (row) => {
+            "packageId": row.packageId,
+            "description": row.descriptionCtrl.text.trim(),
+            "qty": int.tryParse(row.qtyCtrl.text) ?? 1,
+            "rate": _parseAmount(row.rateCtrl.text),
+            "tax": _parseAmount(row.taxCtrl.text),
+            "discount": _parseAmount(row.discountCtrl.text),
+            "amount": _rowAmount(row),
+            "paidAmount": _cumulativePaid(row),
+            "pendingAmount": _rowPending(row),
+          },
+        )
+        .toList();
 
     final payload = {
       "invoiceNo": invoiceNoController.text,
@@ -637,19 +668,23 @@ double _rowPending(_InvoiceItemRow row) {
       } else {
         final body = jsonDecode(response.body);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(body['message'] ?? 'Failed to save invoice'),
-            backgroundColor: Colors.redAccent,
-          ));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(body['message'] ?? 'Failed to save invoice'),
+              backgroundColor: Colors.redAccent,
+            ),
+          );
         }
         return false;
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Cannot connect to server'),
-          backgroundColor: Colors.redAccent,
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Cannot connect to server'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
       }
       return false;
     }
@@ -669,33 +704,64 @@ double _rowPending(_InvoiceItemRow row) {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  width: 56, height: 56,
-                  decoration: const BoxDecoration(color: Color(0xFFDCFCE7), shape: BoxShape.circle),
-                  child: const Icon(Icons.check_rounded, color: Color(0xFF16A34A), size: 32),
+                  width: 56,
+                  height: 56,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFDCFCE7),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.check_rounded,
+                    color: Color(0xFF16A34A),
+                    size: 32,
+                  ),
                 ),
                 const SizedBox(height: 16),
-                const Text("Invoice Saved Successfully",
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                const Text(
+                  "Invoice Saved Successfully",
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
                 const SizedBox(height: 8),
-                Text("${invoiceNoController.text} has been saved.",
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+                Text(
+                  "${invoiceNoController.text} has been saved.",
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
                 const SizedBox(height: 24),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
                     onPressed: () {
                       Navigator.pop(context);
-                      Navigator.pushNamedAndRemoveUntil(context, '/invoice', (route) => false);
+                      Navigator.pushNamedAndRemoveUntil(
+                        context,
+                        '/invoice',
+                        (route) => false,
+                      );
                     },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF0052CC),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       elevation: 0,
                     ),
-                    child: const Text("Go to Invoices",
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                    child: const Text(
+                      "Go to Invoices",
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -706,7 +772,10 @@ double _rowPending(_InvoiceItemRow row) {
     );
   }
 
-  Future<void> _selectCalendarDate(BuildContext context, TextEditingController controller) async {
+  Future<void> _selectCalendarDate(
+    BuildContext context,
+    TextEditingController controller,
+  ) async {
     DateTime initialDate = DateTime.now();
     try {
       if (controller.text.isNotEmpty) {
@@ -728,50 +797,52 @@ double _rowPending(_InvoiceItemRow row) {
     }
   }
 
- void _onClientSearchChanged(String value) {
-  if (_isSelectingClient) return;
+  void _onClientSearchChanged(String value) {
+    if (_isSelectingClient) return;
 
-  if (_debounce?.isActive ?? false) _debounce!.cancel();
+    if (_debounce?.isActive ?? false) _debounce!.cancel();
 
-  _debounce = Timer(const Duration(milliseconds: 500), () {
-    if (mounted) {
-      _searchClients(value);
-    }
-  });
+    _debounce = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) {
+        _searchClients(value);
+      }
+    });
 
-  setState(() {
-    _showClientDropdown = true;
-  });
-}
+    setState(() {
+      _showClientDropdown = true;
+    });
+  }
 
   Future<void> _searchClients(String query) async {
     if (query.isEmpty) {
       setState(() {
-  _clients = [];
-});
+        _clients = [];
+      });
 
-_hideClientOverlay();
+      _hideClientOverlay();
       return;
     }
 
     setState(() => _loadingClients = true);
     try {
       final response = await http.get(
-        Uri.parse('$_baseUrl/clients/search/query?query=${Uri.encodeComponent(query)}'),
+        Uri.parse(
+          '$_baseUrl/clients/search/query?query=${Uri.encodeComponent(query)}',
+        ),
       );
 
       if (response.statusCode == 200) {
         final body = jsonDecode(response.body);
         setState(() {
-  _clients = List<Map<String, dynamic>>.from(body['data'] ?? []);
-  _loadingClients = false;
-});
+          _clients = List<Map<String, dynamic>>.from(body['data'] ?? []);
+          _loadingClients = false;
+        });
 
-if (_clients.isNotEmpty) {
-  _showClientOverlay();
-} else {
-  _hideClientOverlay();
-}
+        if (_clients.isNotEmpty) {
+          _showClientOverlay();
+        } else {
+          _hideClientOverlay();
+        }
       } else {
         setState(() => _loadingClients = false);
       }
@@ -780,22 +851,21 @@ if (_clients.isNotEmpty) {
     }
   }
 
-void _selectClient(Map<String, dynamic> client) {
-  clientNameController.text =
-      (client['company_name'] ?? '').toUpperCase();
+  void _selectClient(Map<String, dynamic> client) {
+    clientNameController.text = (client['company_name'] ?? '').toUpperCase();
 
-  _hideClientOverlay();
-}
+    _hideClientOverlay();
+  }
 
   String _invoicePdfFileName() {
     final rawClientName = clientNameController.text.trim();
     final clientName = rawClientName.isEmpty
         ? 'client'
         : rawClientName
-            .replaceAll(RegExp(r'[\\/:*?"<>|]+'), ' ')
-            .replaceAll(RegExp(r'\s+'), ' ')
-            .trim()
-            .toLowerCase();
+              .replaceAll(RegExp(r'[\\/:*?"<>|]+'), ' ')
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim()
+              .toLowerCase();
 
     DateTime documentDate;
     try {
@@ -808,19 +878,32 @@ void _selectClient(Map<String, dynamic> client) {
     return '$clientName - invoice - $monthYear.pdf';
   }
 
-   Future<void> _printInvoice(double subtotal, double discount, double tax, double total, double paid, double balance) async {
+  Future<void> _printInvoice(
+    double subtotal,
+    double discount,
+    double tax,
+    double total,
+    double paid,
+    double balance,
+  ) async {
     try {
       final logoImage = pw.MemoryImage(
-        (await rootBundle.load('assets/images/godigital_logo.png')).buffer.asUint8List(),
+        (await rootBundle.load(
+          'assets/images/godigital_logo.png',
+        )).buffer.asUint8List(),
       );
       final sealImage = pw.MemoryImage(
-        (await rootBundle.load('assets/images/office_seal.png')).buffer.asUint8List(),
+        (await rootBundle.load(
+          'assets/images/office_seal.png',
+        )).buffer.asUint8List(),
       );
 
       final font = await PdfGoogleFonts.notoSansRegular();
       final fontBold = await PdfGoogleFonts.notoSansBold();
 
-      final pdf = pw.Document();
+      final pdf = pw.Document(
+        title: _invoicePdfFileName().replaceFirst(RegExp(r'\.pdf$'), ''),
+      );
 
       // Keep the document frame visually consistent: the top bar and footer
       // use this exact same brand colour.
@@ -839,24 +922,47 @@ void _selectClient(Map<String, dynamic> client) {
         return;
       }
 
-      pw.Widget tableCell(String text, {
+      final descriptionLineCount = validItems.fold<int>(
+        0,
+        (count, item) => count + item.descriptionCtrl.text.split('\n').length,
+      );
+      final supplementaryLineCount =
+          (_includeNotes ? notesController.text.split('\n').length + 2 : 0) +
+          (_includeTerms ? termsController.text.split('\n').length + 1 : 0);
+      final compactLayout = descriptionLineCount + supplementaryLineCount > 14;
+      final veryCompactLayout =
+          descriptionLineCount + supplementaryLineCount > 22;
+      final itemTextSize = veryCompactLayout
+          ? 7.5
+          : (compactLayout ? 8.5 : 10.0);
+      final itemPadding = veryCompactLayout ? 3.0 : (compactLayout ? 4.5 : 8.0);
+      final summaryTextSize = compactLayout ? 10.0 : 12.0;
+      final supplementaryTextSize = veryCompactLayout
+          ? 7.0
+          : (compactLayout ? 8.0 : 9.0);
+      final sealSize = compactLayout ? 60.0 : 80.0;
+
+      String formatAmount(double value) =>
+          NumberFormat('#,##,##0', 'en_IN').format(value.round());
+
+      pw.Widget tableCell(
+        String text, {
         bool bold = false,
         pw.Alignment align = pw.Alignment.centerLeft,
-        double fontSize = 10,
+        double? fontSize,
       }) {
         return pw.Container(
-          padding: const pw.EdgeInsets.all(8),
+          padding: pw.EdgeInsets.all(itemPadding),
           alignment: align,
           child: pw.Text(
             text,
             style: pw.TextStyle(
               font: bold ? fontBold : font,
-              fontSize: fontSize,
+              fontSize: fontSize ?? itemTextSize,
             ),
           ),
         );
       }
-
 
       pw.Widget sopText(
         String value, {
@@ -926,7 +1032,10 @@ void _selectClient(Map<String, dynamic> client) {
               ),
             pw.Container(
               color: frameBlue,
-              padding: const pw.EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+              padding: const pw.EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: 7,
+              ),
               child: pw.Column(
                 mainAxisSize: pw.MainAxisSize.min,
                 children: [
@@ -943,7 +1052,11 @@ void _selectClient(Map<String, dynamic> client) {
                   pw.Text(
                     'No. 14, Udhayasuriyan Nagar, Guduvancheri, Tamil Nadu 603202',
                     textAlign: pw.TextAlign.center,
-                    style: pw.TextStyle(font: font, fontSize: 8.5, color: white),
+                    style: pw.TextStyle(
+                      font: font,
+                      fontSize: 8.5,
+                      color: white,
+                    ),
                   ),
                 ],
               ),
@@ -960,8 +1073,8 @@ void _selectClient(Map<String, dynamic> client) {
             pw.Align(
               alignment: pw.Alignment.centerRight,
               child: pw.SizedBox(
-                width: 80,
-                height: 80,
+                width: sealSize,
+                height: sealSize,
                 child: pw.Image(sealImage, fit: pw.BoxFit.contain),
               ),
             ),
@@ -969,24 +1082,27 @@ void _selectClient(Map<String, dynamic> client) {
               'BANK ACCOUNT DETAILS',
               style: pw.TextStyle(
                 font: fontBold,
-                fontSize: 15,
+                fontSize: compactLayout ? 12 : 15,
                 decoration: pw.TextDecoration.underline,
               ),
             ),
             pw.SizedBox(height: 3),
-            pw.Text(
+            pw.SizedBox(width: double.infinity, child: pw.FittedBox(fit: pw.BoxFit.fill, child: pw.Text(
               'NAME: GO DIGITAL | BANK: IDFC FIRST BANK | A/C NO: 10075087276 | BRANCH: KILPAUK | IFSC: IDFB0080121',
               style: pw.TextStyle(
                 font: fontBold,
-                fontSize: 9.5,
+                fontSize: compactLayout ? 7.5 : 9.5,
                 color: frameBlue,
               ),
-            ),
+            ))),
             pw.SizedBox(height: 3),
-            pw.Text(
+            pw.SizedBox(width: double.infinity, child: pw.FittedBox(fit: pw.BoxFit.fill, child: pw.Text(
               'Office:  +91 94449 43094 | Email: godigitalmadras@gmail.com | Website: www.godigital.ind.in',
-              style: pw.TextStyle(font: fontBold, fontSize: 11),
-            ),
+              style: pw.TextStyle(
+                font: fontBold,
+                fontSize: 9,
+              ),
+            ))),
           ],
         ),
       );
@@ -1078,12 +1194,19 @@ void _selectClient(Map<String, dynamic> client) {
                         pw.SizedBox(height: 3),
 
                         pw.Container(
-                          decoration: pw.BoxDecoration(border: pw.Border.all(color: black, width: 1)),
+                          decoration: pw.BoxDecoration(
+                            border: pw.Border.all(color: black, width: 1),
+                          ),
                           child: pw.Column(
                             children: [
                               pw.Container(
                                 decoration: pw.BoxDecoration(
-                                  border: pw.Border(bottom: pw.BorderSide(color: black, width: 1)),
+                                  border: pw.Border(
+                                    bottom: pw.BorderSide(
+                                      color: black,
+                                      width: 1,
+                                    ),
+                                  ),
                                 ),
                                 child: pw.Row(
                                   children: [
@@ -1092,10 +1215,21 @@ void _selectClient(Map<String, dynamic> client) {
                                       child: pw.Container(
                                         padding: const pw.EdgeInsets.all(10),
                                         decoration: pw.BoxDecoration(
-                                          border: pw.Border(right: pw.BorderSide(color: black, width: 1)),
+                                          border: pw.Border(
+                                            right: pw.BorderSide(
+                                              color: black,
+                                              width: 1,
+                                            ),
+                                          ),
                                         ),
                                         alignment: pw.Alignment.center,
-                                        child: pw.Text('GO DIGITAL', style: pw.TextStyle(font: fontBold, fontSize: 11)),
+                                        child: pw.Text(
+                                          'GO DIGITAL',
+                                          style: pw.TextStyle(
+                                            font: fontBold,
+                                            fontSize: 11,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                     pw.Expanded(
@@ -1103,14 +1237,32 @@ void _selectClient(Map<String, dynamic> client) {
                                       child: pw.Container(
                                         padding: const pw.EdgeInsets.all(8),
                                         decoration: pw.BoxDecoration(
-                                          border: pw.Border(right: pw.BorderSide(color: black, width: 1)),
+                                          border: pw.Border(
+                                            right: pw.BorderSide(
+                                              color: black,
+                                              width: 1,
+                                            ),
+                                          ),
                                         ),
                                         child: pw.Column(
-                                          crossAxisAlignment: pw.CrossAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              pw.CrossAxisAlignment.center,
                                           children: [
-                                            pw.Text('Invoice No.', style: pw.TextStyle(font: fontBold, fontSize: 9)),
+                                            pw.Text(
+                                              'Invoice No.',
+                                              style: pw.TextStyle(
+                                                font: fontBold,
+                                                fontSize: 9,
+                                              ),
+                                            ),
                                             pw.SizedBox(height: 2),
-                                            pw.Text(invoiceNoController.text, style: pw.TextStyle(font: font, fontSize: 10)),
+                                            pw.Text(
+                                              invoiceNoController.text,
+                                              style: pw.TextStyle(
+                                                font: font,
+                                                fontSize: 10,
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       ),
@@ -1120,11 +1272,24 @@ void _selectClient(Map<String, dynamic> client) {
                                       child: pw.Container(
                                         padding: const pw.EdgeInsets.all(8),
                                         child: pw.Column(
-                                          crossAxisAlignment: pw.CrossAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              pw.CrossAxisAlignment.center,
                                           children: [
-                                            pw.Text('Invoice Date', style: pw.TextStyle(font: fontBold, fontSize: 9)),
+                                            pw.Text(
+                                              'Invoice Date',
+                                              style: pw.TextStyle(
+                                                font: fontBold,
+                                                fontSize: 9,
+                                              ),
+                                            ),
                                             pw.SizedBox(height: 2),
-                                            pw.Text(dateController.text, style: pw.TextStyle(font: font, fontSize: 10)),
+                                            pw.Text(
+                                              dateController.text,
+                                              style: pw.TextStyle(
+                                                font: font,
+                                                fontSize: 10,
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       ),
@@ -1136,12 +1301,21 @@ void _selectClient(Map<String, dynamic> client) {
                                 padding: const pw.EdgeInsets.all(10),
                                 alignment: pw.Alignment.centerLeft,
                                 child: pw.Column(
-                                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                                  crossAxisAlignment:
+                                      pw.CrossAxisAlignment.start,
                                   children: [
-                                    pw.Text('TO', style: pw.TextStyle(font: fontBold, fontSize: 10)),
+                                    pw.Text(
+                                      'TO',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: 10,
+                                      ),
+                                    ),
                                     pw.SizedBox(height: 2),
                                     pw.Container(
-                                      padding: const pw.EdgeInsets.only(left: 10),
+                                      padding: const pw.EdgeInsets.only(
+                                        left: 10,
+                                      ),
                                       child: pw.Text(
                                         clientNameController.text,
                                         style: pw.TextStyle(
@@ -1158,10 +1332,10 @@ void _selectClient(Map<String, dynamic> client) {
                         ),
 
                         // pw.SizedBox(height: 8),
-                        
                         pw.Table(
                           border: pw.TableBorder.all(color: black, width: 1),
-                            defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
+                          defaultVerticalAlignment:
+                              pw.TableCellVerticalAlignment.middle,
 
                           columnWidths: {
                             // Leave enough room for the complete `S.No`
@@ -1176,58 +1350,120 @@ void _selectClient(Map<String, dynamic> client) {
                             pw.TableRow(
                               decoration: pw.BoxDecoration(color: grey),
                               children: [
-                                tableCell('S.No', bold: true, align: pw.Alignment.center),
-                                tableCell('DESCRIPTIONS', bold: true, align: pw.Alignment.center),
-                                tableCell('QTY', bold: true, align: pw.Alignment.center, ), 
-                                tableCell('RATE', bold: true, align: pw.Alignment.center), 
-                                tableCell('AMOUNT', bold: true, align: pw.Alignment.center), 
+                                tableCell(
+                                  'S.No',
+                                  bold: true,
+                                  align: pw.Alignment.center,
+                                ),
+                                tableCell(
+                                  'DESCRIPTIONS',
+                                  bold: true,
+                                  align: pw.Alignment.center,
+                                ),
+                                tableCell(
+                                  'QTY',
+                                  bold: true,
+                                  align: pw.Alignment.center,
+                                ),
+                                tableCell(
+                                  'RATE',
+                                  bold: true,
+                                  align: pw.Alignment.center,
+                                ),
+                                tableCell(
+                                  'AMOUNT',
+                                  bold: true,
+                                  align: pw.Alignment.center,
+                                ),
                               ],
                             ),
 
                             for (int i = 0; i < validItems.length; i++)
-                              pw.TableRow(children: [
-                                tableCell((i + 1).toString(), align: pw.Alignment.center),
-                                
-                                pw.Container(
-                                  padding: const pw.EdgeInsets.all(8),
-                                  alignment: pw.Alignment.centerLeft,
-                                  child: validItems[i].descriptionCtrl.text.isEmpty 
-                                      ? pw.Text('-', style: pw.TextStyle(font: font, fontSize: 10))
-                                      : pw.Column(
-                                          crossAxisAlignment: pw.CrossAxisAlignment.start,
-                                          children: [
-                                            pw.Text(
-                                              validItems[i].descriptionCtrl.text.split('\n')[0],
-                                              style: pw.TextStyle(font: fontBold, fontSize: 10, color: black),
+                              pw.TableRow(
+                                children: [
+                                  tableCell(
+                                    (i + 1).toString(),
+                                    align: pw.Alignment.center,
+                                  ),
+
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(itemPadding),
+                                    alignment: pw.Alignment.centerLeft,
+                                    child:
+                                        validItems[i]
+                                            .descriptionCtrl
+                                            .text
+                                            .isEmpty
+                                        ? pw.Text(
+                                            '-',
+                                            style: pw.TextStyle(
+                                              font: font,
+                                              fontSize: itemTextSize,
                                             ),
-                                            ...validItems[i].descriptionCtrl.text.split('\n').skip(1).map((line) {
-                                              return pw.Padding(
-                                                padding: const pw.EdgeInsets.only(top: 2),
-                                                child: pw.Text(
-                                                  line.trim(),
-                                                  style: pw.TextStyle(font: font, fontSize: 10, color: black),
+                                          )
+                                        : pw.Column(
+                                            crossAxisAlignment:
+                                                pw.CrossAxisAlignment.start,
+                                            children: [
+                                              pw.Text(
+                                                validItems[i]
+                                                    .descriptionCtrl
+                                                    .text
+                                                    .split('\n')[0],
+                                                style: pw.TextStyle(
+                                                  font: fontBold,
+                                                  fontSize: itemTextSize,
+                                                  color: black,
                                                 ),
-                                              );
-                                            }),
-                                          ],
-                                        ),
-                                ),
-                                
-                                tableCell(
-                                  (int.tryParse(validItems[i].qtyCtrl.text) ?? 1).toString(),
-                                  align: pw.Alignment.center,
-                                ),
-                                
-                                tableCell(
-                                  _parseAmount(validItems[i].rateCtrl.text).toStringAsFixed(0),
-                                  align: pw.Alignment.center,
-                                ),
-                                
-                                tableCell(
-                                  _rowAmount(validItems[i]).toStringAsFixed(0),
-                                  align: pw.Alignment.center,
-                                ),
-                              ]),
+                                              ),
+                                              ...validItems[i]
+                                                  .descriptionCtrl
+                                                  .text
+                                                  .split('\n')
+                                                  .skip(1)
+                                                  .map((line) {
+                                                    return pw.Padding(
+                                                      padding:
+                                                          pw.EdgeInsets.only(
+                                                            top: compactLayout
+                                                                ? 1
+                                                                : 2,
+                                                          ),
+                                                      child: pw.Text(
+                                                        line.trim(),
+                                                        style: pw.TextStyle(
+                                                          font: font,
+                                                          fontSize:
+                                                              itemTextSize,
+                                                          color: black,
+                                                        ),
+                                                      ),
+                                                    );
+                                                  }),
+                                            ],
+                                          ),
+                                  ),
+
+                                  tableCell(
+                                    (int.tryParse(validItems[i].qtyCtrl.text) ??
+                                            1)
+                                        .toString(),
+                                    align: pw.Alignment.center,
+                                  ),
+
+                                  tableCell(
+                                    formatAmount(
+                                      _parseAmount(validItems[i].rateCtrl.text),
+                                    ),
+                                    align: pw.Alignment.center,
+                                  ),
+
+                                  tableCell(
+                                    formatAmount(_rowAmount(validItems[i])),
+                                    align: pw.Alignment.center,
+                                  ),
+                                ],
+                              ),
                           ],
                         ),
 
@@ -1240,47 +1476,100 @@ void _selectClient(Map<String, dynamic> client) {
                             1: const pw.FixedColumnWidth(65),
                           },
                           children: [
-
-                            pw.TableRow(children: [
-                              pw.Container(
-                                padding: const pw.EdgeInsets.all(4),
-                                alignment: pw.Alignment.center,
-                                child: pw.Text('TOTAL AMOUNT', style: pw.TextStyle(font: fontBold, fontSize: 12)),
-                              ),
-                              pw.Container(
-                                padding: const pw.EdgeInsets.all(4),
-                                alignment: pw.Alignment.center,
-                                child: pw.Text('₹ ${subtotal.toStringAsFixed(0)} /-', style: pw.TextStyle(font: fontBold, fontSize: 12)),
-                              ),
-                            ]),
+                            pw.TableRow(
+                              children: [
+                                pw.Container(
+                                  padding: pw.EdgeInsets.all(
+                                    compactLayout ? 3 : 4,
+                                  ),
+                                  alignment: pw.Alignment.center,
+                                  child: pw.Text(
+                                    'TOTAL AMOUNT',
+                                    style: pw.TextStyle(
+                                      font: fontBold,
+                                      fontSize: summaryTextSize,
+                                    ),
+                                  ),
+                                ),
+                                pw.Container(
+                                  padding: pw.EdgeInsets.all(
+                                    compactLayout ? 3 : 4,
+                                  ),
+                                  alignment: pw.Alignment.center,
+                                  child: pw.Text(
+                                    '₹ ${formatAmount(subtotal)} /-',
+                                    style: pw.TextStyle(
+                                      font: fontBold,
+                                      fontSize: summaryTextSize,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
 
                             if (discount > 0)
-                              pw.TableRow(children: [
-                                pw.Container(
-                                  padding: const pw.EdgeInsets.all(4),
-                                  alignment: pw.Alignment.center,
-                                  child: pw.Text('DISCOUNT', style: pw.TextStyle(font: fontBold, fontSize: 12)),
-                                ),
-                                pw.Container(
-                                  padding: const pw.EdgeInsets.all(4),
-                                  alignment: pw.Alignment.center,
-                                  child: pw.Text('₹ ${discount.toStringAsFixed(0)} /-', style: pw.TextStyle(font: fontBold, fontSize: 12)),
-                                ),
-                              ]),
+                              pw.TableRow(
+                                children: [
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      'DISCOUNT',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      '₹ ${formatAmount(discount)} /-',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
 
                             if (tax > 0)
-                              pw.TableRow(children: [
-                                pw.Container(
-                                  padding: const pw.EdgeInsets.all(4),
-                                  alignment: pw.Alignment.center,
-                                  child: pw.Text('TAX (18% GST)', style: pw.TextStyle(font: fontBold, fontSize: 12)),
-                                ),
-                                pw.Container(
-                                  padding: const pw.EdgeInsets.all(4),
-                                  alignment: pw.Alignment.center,
-                                  child: pw.Text('₹ ${tax.toStringAsFixed(0)} /-', style: pw.TextStyle(font: fontBold, fontSize: 12)),
-                                ),
-                              ]),
+                              pw.TableRow(
+                                children: [
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      'TAX (18% GST)',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      '₹ ${formatAmount(tax)} /-',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
 
                             // pw.TableRow(children: [
                             //   pw.Container(
@@ -1294,28 +1583,37 @@ void _selectClient(Map<String, dynamic> client) {
                             //     child: pw.Text('₹ ${total.toStringAsFixed(0)} /-', style: pw.TextStyle(font: fontBold, fontSize: 12)),
                             //   ),
                             // ]),
-
                             if (total != subtotal)
-  pw.TableRow(
-    children: [
-      pw.Container(
-        padding: const pw.EdgeInsets.all(4),
-        alignment: pw.Alignment.center,
-        child: pw.Text(
-          'GRAND TOTAL',
-          style: pw.TextStyle(font: fontBold, fontSize: 12),
-        ),
-      ),
-      pw.Container(
-        padding: const pw.EdgeInsets.all(4),
-        alignment: pw.Alignment.center,
-        child: pw.Text(
-          '₹ ${total.toStringAsFixed(0)} /-',
-          style: pw.TextStyle(font: fontBold, fontSize: 12),
-        ),
-      ),
-    ],
-  ),
+                              pw.TableRow(
+                                children: [
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      'GRAND TOTAL',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      '₹ ${formatAmount(total)} /-',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
 
                             // pw.TableRow(children: [
                             //   pw.Container(
@@ -1329,58 +1627,73 @@ void _selectClient(Map<String, dynamic> client) {
                             //     child: pw.Text('₹ ${paid.toStringAsFixed(0)} /-', style: pw.TextStyle(font: fontBold, fontSize: 12)),
                             //   ),
                             // ]),
+                            if (paid > 0 && balance > 0)
+                              pw.TableRow(
+                                children: [
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      'PAID AMOUNT',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      '₹ ${formatAmount(paid)} /-',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
 
                             if (paid > 0 && balance > 0)
-  pw.TableRow(
-    children: [
-      pw.Container(
-        padding: const pw.EdgeInsets.all(4),
-        alignment: pw.Alignment.center,
-        child: pw.Text(
-          'PAID AMOUNT',
-          style: pw.TextStyle(font: fontBold, fontSize: 12),
-        ),
-      ),
-      pw.Container(
-        padding: const pw.EdgeInsets.all(4),
-        alignment: pw.Alignment.center,
-        child: pw.Text(
-          '₹ ${paid.toStringAsFixed(0)} /-',
-          style: pw.TextStyle(font: fontBold, fontSize: 12),
-        ),
-      ),
-    ],
-  ),
-
-                            if (paid > 0 && balance > 0)
-  pw.TableRow(children: [
-    pw.Container(
-      padding: const pw.EdgeInsets.all(4),
-      alignment: pw.Alignment.center,
-      child: pw.Text(
-        'BALANCE TO BE PAID',
-        style: pw.TextStyle(
-          font: fontBold,
-          fontSize: 12,
-        ),
-      ),
-    ),
-    pw.Container(
-      padding: const pw.EdgeInsets.all(4),
-      alignment: pw.Alignment.center,
-      child: pw.Text(
-        '₹ ${balance.toStringAsFixed(0)} /-',
-        style: pw.TextStyle(
-          font: fontBold,
-          fontSize: 12,
-        ),
-      ),
-    ),
-  ]),
+                              pw.TableRow(
+                                children: [
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      'BALANCE TO BE PAID',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      '₹ ${formatAmount(balance)} /-',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                           ],
                         ),
-                        
-                        pw.SizedBox(height: 10),
+
+                        pw.SizedBox(height: compactLayout ? 4 : 10),
 
                         // if (notesController.text.isNotEmpty) ...[
                         //   pw.Text('Notes', style: pw.TextStyle(font: fontBold, fontSize: 8)),
@@ -1393,46 +1706,70 @@ void _selectClient(Map<String, dynamic> client) {
                         // ],
 
                         // ✅ NOTES PRINT CONDITION
-                        if (_includeNotes && notesController.text.isNotEmpty) ...[
-                          pw.Text('Notes', style: pw.TextStyle(font: fontBold, fontSize: 8)),
-                          pw.SizedBox(height: 2),
+                        if (_includeNotes &&
+                            notesController.text.isNotEmpty) ...[
+                          pw.Text(
+                            'Notes',
+                            style: pw.TextStyle(
+                              font: fontBold,
+                              fontSize: veryCompactLayout ? 6.5 : 8,
+                            ),
+                          ),
+                          pw.SizedBox(height: compactLayout ? 1 : 2),
                           ...notesController.text.split('\n').map((note) {
                             return pw.Padding(
-                              padding: const pw.EdgeInsets.only(bottom: 2),
+                              padding: pw.EdgeInsets.only(
+                                bottom: compactLayout ? 1 : 2,
+                              ),
                               child: pw.Text(
                                 note.trim().isEmpty ? '' : note.trim(),
-                                style: pw.TextStyle(font: font, fontSize: 9),
+                                style: pw.TextStyle(
+                                  font: font,
+                                  fontSize: supplementaryTextSize,
+                                ),
                               ),
                             );
                           }),
-                          pw.SizedBox(height: 6),
+                          pw.SizedBox(height: compactLayout ? 3 : 6),
                         ],
 
                         // if (agreedToTerms) ...[
-                          // pw.Text('Terms & Conditions', style: pw.TextStyle(font: fontBold, fontSize: 8)),
-                          // pw.SizedBox(height: 2),
-                          // ...termsController.text.split('\n').map((term) {
-                          //   return pw.Padding(
-                          //     padding: const pw.EdgeInsets.only(bottom: 2),
-                          //     child: pw.Text(
-                          //       term.trim().isEmpty ? '' : term.trim(),
-                          //       style: pw.TextStyle(font: font, fontSize: 9),
-                          //     ),
-                          //   );
-                          // }),
-                          // pw.SizedBox(height: 12),
+                        // pw.Text('Terms & Conditions', style: pw.TextStyle(font: fontBold, fontSize: 8)),
+                        // pw.SizedBox(height: 2),
+                        // ...termsController.text.split('\n').map((term) {
+                        //   return pw.Padding(
+                        //     padding: const pw.EdgeInsets.only(bottom: 2),
+                        //     child: pw.Text(
+                        //       term.trim().isEmpty ? '' : term.trim(),
+                        //       style: pw.TextStyle(font: font, fontSize: 9),
+                        //     ),
+                        //   );
+                        // }),
+                        // pw.SizedBox(height: 12),
                         // ],
 
                         // ✅ TERMS & CONDITIONS PRINT CONDITION
-                        if (_includeTerms && termsController.text.isNotEmpty) ...[
-                          pw.Text('Terms & Conditions', style: pw.TextStyle(font: fontBold, fontSize: 8)),
-                          pw.SizedBox(height: 2),
+                        if (_includeTerms &&
+                            termsController.text.isNotEmpty) ...[
+                          pw.Text(
+                            'Terms & Conditions',
+                            style: pw.TextStyle(
+                              font: fontBold,
+                              fontSize: veryCompactLayout ? 6.5 : 8,
+                            ),
+                          ),
+                          pw.SizedBox(height: compactLayout ? 1 : 2),
                           ...termsController.text.split('\n').map((term) {
                             return pw.Padding(
-                              padding: const pw.EdgeInsets.only(bottom: 2),
+                              padding: pw.EdgeInsets.only(
+                                bottom: compactLayout ? 1 : 2,
+                              ),
                               child: pw.Text(
                                 term.trim().isEmpty ? '' : term.trim(),
-                                style: pw.TextStyle(font: font, fontSize: 9),
+                                style: pw.TextStyle(
+                                  font: font,
+                                  fontSize: supplementaryTextSize,
+                                ),
                               ),
                             );
                           }),
@@ -1479,7 +1816,6 @@ void _selectClient(Map<String, dynamic> client) {
                         //     ),
                         //   ],
                         // ),
-                     
                       ],
                     ),
                   ),
@@ -1500,10 +1836,9 @@ void _selectClient(Map<String, dynamic> client) {
                 //     ],
                 //   ),
                 // ),
-              
-              firstPageBankDetails(),
-              pw.SizedBox(height: 4),
-              standardFooter(showContact: false),
+                firstPageBankDetails(),
+                pw.SizedBox(height: 4),
+                standardFooter(showContact: false),
               ],
             );
           },
@@ -1641,7 +1976,7 @@ void _selectClient(Map<String, dynamic> client) {
           ], includeSeal: true),
         ),
       );
-      await Printing.layoutPdf(
+      await printNamedPdf(
         onLayout: (PdfPageFormat format) async => pdf.save(),
         name: _invoicePdfFileName(),
         format: PdfPageFormat.a4,
@@ -1650,8 +1985,6 @@ void _selectClient(Map<String, dynamic> client) {
       print('Error generating PDF: $e');
     }
   }
-
-  
 
   @override
   Widget build(BuildContext context) {
@@ -1764,7 +2097,8 @@ void _selectClient(Map<String, dynamic> client) {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final isMobile = constraints.maxWidth < 700;
-          final isTablet = constraints.maxWidth >= 700 && constraints.maxWidth < 1050;
+          final isTablet =
+              constraints.maxWidth >= 700 && constraints.maxWidth < 1050;
 
           return SingleChildScrollView(
             padding: EdgeInsets.only(
@@ -1814,7 +2148,8 @@ void _selectClient(Map<String, dynamic> client) {
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         pageTitle.toUpperCase(),
@@ -1953,7 +2288,10 @@ void _selectClient(Map<String, dynamic> client) {
                               fillColor: const Color(0xFFEFF6FF),
                             ),
                             const SizedBox(height: 12),
-                            _buildDatePickerFormInput("Invoice Date", dateController),
+                            _buildDatePickerFormInput(
+                              "Invoice Date",
+                              dateController,
+                            ),
                             const SizedBox(height: 12),
                             _buildClientNameDropdown(),
                             const SizedBox(height: 12),
@@ -1993,7 +2331,6 @@ void _selectClient(Map<String, dynamic> client) {
                         ),
                 ),
 
-                
                 const SizedBox(height: 16),
 
                 // ─────────────────────────────────────────────
@@ -2025,10 +2362,7 @@ void _selectClient(Map<String, dynamic> client) {
                       ? Column(
                           children: [
                             for (int i = 0; i < _items.length; i++)
-                              _buildMobileInvoiceItemCard(
-                                _items[i],
-                                i,
-                              ),
+                              _buildMobileInvoiceItemCard(_items[i], i),
                           ],
                         )
                       : _buildDesktopInvoiceItems(),
@@ -2154,7 +2488,9 @@ void _selectClient(Map<String, dynamic> client) {
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF0052CC),
                                 foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 13),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 13,
+                                ),
                                 elevation: 0,
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(10),
@@ -2253,11 +2589,7 @@ void _selectClient(Map<String, dynamic> client) {
                     color: const Color(0xFFEFF6FF),
                     borderRadius: BorderRadius.circular(9),
                   ),
-                  child: Icon(
-                    icon,
-                    size: 17,
-                    color: const Color(0xFF0052CC),
-                  ),
+                  child: Icon(icon, size: 17, color: const Color(0xFF0052CC)),
                 ),
                 const SizedBox(width: 9),
                 Expanded(
@@ -2275,16 +2607,13 @@ void _selectClient(Map<String, dynamic> client) {
             ),
           ),
           const Divider(height: 1, color: Color(0xFFF1F5F9)),
-          Padding(
-            padding: EdgeInsets.all(isMobile ? 14 : 18),
-            child: child,
-          ),
+          Padding(padding: EdgeInsets.all(isMobile ? 14 : 18), child: child),
         ],
       ),
     );
   }
 
- Widget _buildDesktopInvoiceItems() {
+  Widget _buildDesktopInvoiceItems() {
     return Column(
       children: [
         Container(
@@ -2296,41 +2625,66 @@ void _selectClient(Map<String, dynamic> client) {
           ),
           child: Row(
             children: const [
-              SizedBox(
-                width: 34,
-                child: Text("S.No", style: _tableLabelStyle),
-              ),
+              SizedBox(width: 34, child: Text("S.No", style: _tableLabelStyle)),
               Expanded(
                 flex: 4,
                 child: Text("Description", style: _tableLabelStyle),
               ),
               SizedBox(
                 width: 78,
-                child: Text("Rate", textAlign: TextAlign.center, style: _tableLabelStyle),
+                child: Text(
+                  "Rate",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
               ),
               SizedBox(
                 width: 52,
-                child: Text("QTY", textAlign: TextAlign.center, style: _tableLabelStyle),
+                child: Text(
+                  "QTY",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
               ),
               SizedBox(
                 width: 62,
-                child: Text("Tax %", textAlign: TextAlign.center, style: _tableLabelStyle),
+                child: Text(
+                  "Tax %",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
               ),
               SizedBox(
                 width: 76,
-                child: Text("Discount", textAlign: TextAlign.center, style: _tableLabelStyle),
+                child: Text(
+                  "Discount",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
               ),
               SizedBox(
                 width: 82,
-                child: Text("Amount", textAlign: TextAlign.center, style: _tableLabelStyle),
+                child: Text(
+                  "Amount",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
               ),
               SizedBox(
                 width: 86,
-                child: Text("Paid", textAlign: TextAlign.center, style: _tableLabelStyle),
+                child: Text(
+                  "Paid",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
               ),
               SizedBox(
                 width: 92,
-                child: Text("Pending", textAlign: TextAlign.center, style: _tableLabelStyle),
+                child: Text(
+                  "Pending",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
               ),
               SizedBox(width: 28),
             ],
@@ -2417,10 +2771,7 @@ void _selectClient(Map<String, dynamic> client) {
                     ),
                   ),
                 ),
-                SizedBox(
-                  width: 86,
-                  child: _buildPaidAmountField(_items[i]),
-                ),
+                SizedBox(width: 86, child: _buildPaidAmountField(_items[i])),
                 SizedBox(
                   width: 92,
                   child: Padding(
@@ -2464,7 +2815,6 @@ void _selectClient(Map<String, dynamic> client) {
     );
   }
 
-  
   Widget _buildMobileInvoiceItemCard(_InvoiceItemRow row, int index) {
     final amount = _rowAmount(row);
     final pending = _rowPending(row);
@@ -2607,10 +2957,7 @@ void _selectClient(Map<String, dynamic> client) {
             ],
           ),
           const SizedBox(height: 8),
-          _mobileItemField(
-            "Paid Amount",
-            _buildPaidAmountField(row),
-          ),
+          _mobileItemField("Paid Amount", _buildPaidAmountField(row)),
         ],
       ),
     );
@@ -2828,10 +3175,10 @@ void _selectClient(Map<String, dynamic> client) {
                       i == 0
                           ? '1'
                           : (i == 1
-                              ? (dateController.text.isNotEmpty
-                                  ? dateController.text
-                                  : '-')
-                              : '₹0.00'),
+                                ? (dateController.text.isNotEmpty
+                                      ? dateController.text
+                                      : '-')
+                                : '₹0.00'),
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 10,
@@ -2846,11 +3193,16 @@ void _selectClient(Map<String, dynamic> client) {
           for (int i = 0; i < reversedPayments.length; i++)
             TableRow(
               children: [
-                _paymentTableCell((i + 1).toString(), align: TextAlign.center), // 🟢 S.No 1, 2, 3... enru ascending-il varum
+                _paymentTableCell(
+                  (i + 1).toString(),
+                  align: TextAlign.center,
+                ), // 🟢 S.No 1, 2, 3... enru ascending-il varum
                 _paymentTableCell(reversedPayments[i]['paid_date'] ?? ''),
                 _paymentTableCell('₹${reversedPayments[i]['total_amount']}'),
                 _paymentTableCell('₹${reversedPayments[i]['paid_amount']}'),
-                _paymentTableCell('₹${reversedPayments[i]['paid_total_amount']}'),
+                _paymentTableCell(
+                  '₹${reversedPayments[i]['paid_total_amount']}',
+                ),
                 _paymentTableCell('₹${reversedPayments[i]['balanced_amount']}'),
               ],
             ),
@@ -2915,7 +3267,7 @@ void _selectClient(Map<String, dynamic> client) {
       ),
     );
   }
-  
+
   Widget _buildDesktopSummary(
     double subtotal,
     double totalAmount,
@@ -2946,7 +3298,10 @@ void _selectClient(Map<String, dynamic> client) {
           const SizedBox(height: 16),
           _buildSummaryLineItem("Subtotal", "₹${subtotal.toStringAsFixed(2)}"),
           const SizedBox(height: 11),
-          _buildSummaryLineItem("Total Amount", "₹${totalAmount.toStringAsFixed(2)}"),
+          _buildSummaryLineItem(
+            "Total Amount",
+            "₹${totalAmount.toStringAsFixed(2)}",
+          ),
           const SizedBox(height: 11),
           _buildSummaryLineItem(
             "Discount Total",
@@ -2954,7 +3309,10 @@ void _selectClient(Map<String, dynamic> client) {
             textColor: const Color(0xFFDC2626),
           ),
           const SizedBox(height: 11),
-          _buildSummaryLineItem("Tax Total (GST)", "₹${taxTotal.toStringAsFixed(2)}"),
+          _buildSummaryLineItem(
+            "Tax Total (GST)",
+            "₹${taxTotal.toStringAsFixed(2)}",
+          ),
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 13),
             child: Divider(height: 1),
@@ -3198,14 +3556,26 @@ void _selectClient(Map<String, dynamic> client) {
   Widget _paymentTableHeader(String text) {
     return Padding(
       padding: const EdgeInsets.all(6.0),
-      child: Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: Color(0xFF475569),
+        ),
+      ),
     );
   }
 
   Widget _paymentTableCell(String text, {TextAlign align = TextAlign.left}) {
     return Padding(
       padding: const EdgeInsets.all(6.0),
-      child: Text(text, textAlign: align, style: const TextStyle(fontSize: 11, color: Color(0xFF334155))),
+      child: Text(
+        text,
+        textAlign: align,
+        style: const TextStyle(fontSize: 11, color: Color(0xFF334155)),
+      ),
     );
   }
 
@@ -3244,15 +3614,18 @@ void _selectClient(Map<String, dynamic> client) {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             onChanged: (value) {
               final amount = _parseAmount(value);
-              final maximum = (_rowAmount(row) -
-                      _parseAmount(row.discountCtrl.text) -
-                      (previous ?? 0))
-                  .clamp(0.0, double.infinity);
+              final maximum =
+                  (_rowAmount(row) -
+                          _parseAmount(row.discountCtrl.text) -
+                          (previous ?? 0))
+                      .clamp(0.0, double.infinity);
               if (amount > maximum || amount < 0) {
                 row.paidCtrl.value = TextEditingValue(
                   text: (amount < 0 ? 0.0 : maximum).toStringAsFixed(2),
                   selection: TextSelection.collapsed(
-                    offset: (amount < 0 ? 0.0 : maximum).toStringAsFixed(2).length,
+                    offset: (amount < 0 ? 0.0 : maximum)
+                        .toStringAsFixed(2)
+                        .length,
                   ),
                 );
               }
@@ -3284,99 +3657,108 @@ void _selectClient(Map<String, dynamic> client) {
     );
   }
 
- Widget _buildBeautifulPackageDropdown(_InvoiceItemRow row) {
-  final validValue =
-      _packages.any((p) => p['id'] == row.packageId)
-          ? row.packageId
-          : null;
+  Widget _buildBeautifulPackageDropdown(_InvoiceItemRow row) {
+    final validValue = _packages.any((p) => p['id'] == row.packageId)
+        ? row.packageId
+        : null;
 
-  return MouseRegion(
-    cursor: SystemMouseCursors.click,
-    child: Container(
-      height: 38,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        border: Border.all(color: const Color(0xFFCBD5E1)),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<int>(
-          value: validValue,
-          isExpanded: true,
-          hint: const Text(
-            "Select Package",
-            style: TextStyle(fontSize: 12, color: Colors.grey),
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          border: Border.all(color: const Color(0xFFCBD5E1)),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<int>(
+            value: validValue,
+            isExpanded: true,
+            hint: const Text(
+              "Select Package",
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            items: _packages.map((pkg) {
+              return DropdownMenuItem<int>(
+                value: pkg['id'] as int,
+                child: Text(
+                  pkg['title'] ?? '',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              );
+            }).toList(),
+            onChanged: (val) {
+              if (val != null) {
+                _onPackageSelected(row, val);
+              }
+            },
           ),
-          items: _packages.map((pkg) {
-            return DropdownMenuItem<int>(
-              value: pkg['id'] as int,
-              child: Text(
-                pkg['title'] ?? '',
-                style: const TextStyle(fontSize: 12),
-              ),
-            );
-          }).toList(),
-          onChanged: (val) {
-            if (val != null) {
-              _onPackageSelected(row, val);
-            }
-          },
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 
-Widget _buildClientNameDropdown() {
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      const Text(
-        "Client Name",
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: Color(0xFF475569),
+  Widget _buildClientNameDropdown() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          "Client Name",
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF475569),
+          ),
         ),
-      ),
-      const SizedBox(height: 6),
+        const SizedBox(height: 6),
 
-      CompositedTransformTarget(
-        link: _clientLayerLink,
-        child: SizedBox(
-          height: 38,
-          child: TextField(
-            controller: clientNameController,
-            inputFormatters: [UpperCaseTextFormatter()],
-            onChanged: _onClientSearchChanged,
-            decoration: InputDecoration(
-              hintText: "Search client...",
-              suffixIcon: _loadingClients
-                  ? const Padding(
-                      padding: EdgeInsets.all(10),
-                      child: SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    )
-                  : const Icon(Icons.arrow_drop_down),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(4),
+        CompositedTransformTarget(
+          link: _clientLayerLink,
+          child: SizedBox(
+            height: 38,
+            child: TextField(
+              controller: clientNameController,
+              inputFormatters: [UpperCaseTextFormatter()],
+              onChanged: _onClientSearchChanged,
+              decoration: InputDecoration(
+                hintText: "Search client...",
+                suffixIcon: _loadingClients
+                    ? const Padding(
+                        padding: EdgeInsets.all(10),
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      )
+                    : const Icon(Icons.arrow_drop_down),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                ),
               ),
             ),
           ),
         ),
-      ),
-    ],
-  );
-}
+      ],
+    );
+  }
 
-  Widget _buildDatePickerFormInput(String label, TextEditingController controller) {
+  Widget _buildDatePickerFormInput(
+    String label,
+    TextEditingController controller,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF475569),
+          ),
+        ),
         const SizedBox(height: 6),
         SizedBox(
           height: 38,
@@ -3388,7 +3770,9 @@ Widget _buildClientNameDropdown() {
             decoration: InputDecoration(
               suffixIcon: const Icon(Icons.calendar_today_rounded, size: 14),
               contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
             ),
           ),
         ),
@@ -3397,66 +3781,66 @@ Widget _buildClientNameDropdown() {
   }
 
   Widget _buildInlineFormInput(
-  String label,
-  TextEditingController controller, {
-  bool readOnly = false,
-  Color? fillColor,
-}) {
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        label,
-        style: const TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: Color(0xFF475569),
+    String label,
+    TextEditingController controller, {
+    bool readOnly = false,
+    Color? fillColor,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF475569),
+          ),
         ),
-      ),
-      const SizedBox(height: 6),
-      SizedBox(
-        height: 38,
-        child: MouseRegion(
-          cursor: readOnly
-              ? SystemMouseCursors.basic
-              : SystemMouseCursors.text,
-          child: TextField(
-            controller: controller,
-            readOnly: readOnly,
-            style: const TextStyle(fontSize: 12),
-            decoration: InputDecoration(
-              filled: fillColor != null,
-              fillColor: fillColor,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 10),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(4),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 38,
+          child: MouseRegion(
+            cursor: readOnly
+                ? SystemMouseCursors.basic
+                : SystemMouseCursors.text,
+            child: TextField(
+              controller: controller,
+              readOnly: readOnly,
+              style: const TextStyle(fontSize: 12),
+              decoration: InputDecoration(
+                filled: fillColor != null,
+                fillColor: fillColor,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                ),
               ),
             ),
           ),
         ),
-      ),
-    ],
-  );
-}
-
+      ],
+    );
+  }
 
   Widget _buildDescriptionField(_InvoiceItemRow row) {
-  return SizedBox(
-    child: TextField(
-      controller: row.descriptionCtrl,
-      maxLines: null, // Multiple lines-ah expand aaga
-      keyboardType: TextInputType.multiline,
-      style: const TextStyle(fontSize: 12),
-      decoration: InputDecoration(
-        hintText: "Description",
-        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
+    return SizedBox(
+      child: TextField(
+        controller: row.descriptionCtrl,
+        maxLines: null, // Multiple lines-ah expand aaga
+        keyboardType: TextInputType.multiline,
+        style: const TextStyle(fontSize: 12),
+        decoration: InputDecoration(
+          hintText: "Description",
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 8,
+            vertical: 8,
+          ),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
+        ),
       ),
-    ),
-  );
-}
-
+    );
+  }
 
   Widget _buildReadOnlyRateField(TextEditingController controller) {
     return SizedBox(
@@ -3476,42 +3860,44 @@ Widget _buildClientNameDropdown() {
     );
   }
 
- Widget _buildInnerNumInput(
-  TextEditingController controller, {
-  required TextAlign textAlign,
-  VoidCallback? onChanged,
-  bool readOnly = false,
-}) {
-  return SizedBox(
-    height: 38,
-    child: MouseRegion(
-      cursor: readOnly
-          ? SystemMouseCursors.basic
-          : SystemMouseCursors.text,
-      child: TextField(
-        controller: controller,
-        readOnly: readOnly,
-        textAlign: textAlign,
-        keyboardType:
-            const TextInputType.numberWithOptions(decimal: true),
-        onChanged: (_) => onChanged?.call(),
-        style: const TextStyle(fontSize: 12),
-        decoration: InputDecoration(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(4),
+  Widget _buildInnerNumInput(
+    TextEditingController controller, {
+    required TextAlign textAlign,
+    VoidCallback? onChanged,
+    bool readOnly = false,
+  }) {
+    return SizedBox(
+      height: 38,
+      child: MouseRegion(
+        cursor: readOnly ? SystemMouseCursors.basic : SystemMouseCursors.text,
+        child: TextField(
+          controller: controller,
+          readOnly: readOnly,
+          textAlign: textAlign,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (_) => onChanged?.call(),
+          style: const TextStyle(fontSize: 12),
+          decoration: InputDecoration(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
           ),
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 
-  Widget _buildSummaryLineItem(String label, String value, {bool isBold = false, Color? textColor}) {
+  Widget _buildSummaryLineItem(
+    String label,
+    String value, {
+    bool isBold = false,
+    Color? textColor,
+  }) {
     final style = TextStyle(
       fontSize: isBold ? 14 : 13,
       fontWeight: isBold ? FontWeight.bold : FontWeight.w500,
-      color: textColor ?? (isBold ? const Color(0xFF0F172A) : const Color(0xFF475569)),
+      color:
+          textColor ??
+          (isBold ? const Color(0xFF0F172A) : const Color(0xFF475569)),
     );
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -3522,5 +3908,9 @@ Widget _buildClientNameDropdown() {
     );
   }
 
-  static const TextStyle _tableLabelStyle = TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569));
+  static const TextStyle _tableLabelStyle = TextStyle(
+    fontSize: 11,
+    fontWeight: FontWeight.bold,
+    color: Color(0xFF475569),
+  );
 }

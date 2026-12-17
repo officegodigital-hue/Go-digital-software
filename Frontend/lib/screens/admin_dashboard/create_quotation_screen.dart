@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../services/api_config.dart';
+import '../../services/named_pdf_print.dart';
 import 'package:provider/provider.dart';
 import '../../services/auth_service.dart';
 
@@ -35,12 +36,12 @@ class _QuotationItemRow {
     String tax = '0.00',
     String discount = '0.00',
     String paid = '0.00',
-  })  : descriptionCtrl = TextEditingController(text: description),
-        qtyCtrl = TextEditingController(text: qty),
-        rateCtrl = TextEditingController(text: rate),
-        taxCtrl = TextEditingController(text: tax),
-        discountCtrl = TextEditingController(text: discount),
-        paidCtrl = TextEditingController(text: paid);
+  }) : descriptionCtrl = TextEditingController(text: description),
+       qtyCtrl = TextEditingController(text: qty),
+       rateCtrl = TextEditingController(text: rate),
+       taxCtrl = TextEditingController(text: tax),
+       discountCtrl = TextEditingController(text: discount),
+       paidCtrl = TextEditingController(text: paid);
 
   void dispose() {
     descriptionCtrl.dispose();
@@ -55,13 +56,13 @@ class _QuotationItemRow {
 class CreateQuotationScreen extends StatefulWidget {
   final int? quotationId;
   final bool viewOnly;
- 
+
   const CreateQuotationScreen({
     super.key,
     this.quotationId,
     this.viewOnly = false,
   });
- 
+
   @override
   State<CreateQuotationScreen> createState() => _CreateQuotationScreenState();
 }
@@ -88,19 +89,21 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
   final dateController = TextEditingController();
   final expiryController = TextEditingController();
   final discountController = TextEditingController(text: "0.00");
-  
+
   // Checkboxes for Print inclusion matching Invoice screen
   bool _includeNotes = false;
   bool _includeTerms = false;
 
   final notesController = TextEditingController(
-    text: "All the prices mentioned above are:\n"
-          "• Excluding GST\n"
-          "• Above the price are one month maintenance",
+    text:
+        "All the prices mentioned above are:\n"
+        "• Excluding GST\n"
+        "• Above the price are one month maintenance",
   );
-  
+
   final termsController = TextEditingController(
-    text: '• Project development only\n• 50% advance required\n• No refund after approval',
+    text:
+        '• Project development only\n• 50% advance required\n• No refund after approval',
   );
 
   bool includeGST = true;
@@ -132,12 +135,14 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     _items = [_QuotationItemRow(isPackageRow: true)];
     final now = DateTime.now();
     dateController.text = DateFormat('dd/MM/yyyy').format(now);
-    expiryController.text = DateFormat('dd/MM/yyyy').format(now.add(const Duration(days: 5)));
+    expiryController.text = DateFormat(
+      'dd/MM/yyyy',
+    ).format(now.add(const Duration(days: 5)));
     _fetchPackages();
- 
+
     _quotationId = widget.quotationId;
     _viewOnly = widget.viewOnly;
-    
+
     if (_quotationId != null) {
       _loadExistingQuotation(_quotationId!);
     } else {
@@ -179,7 +184,9 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     setState(() => _loadingClients = true);
     try {
       final response = await http.get(
-        Uri.parse('$_baseUrl/clients/search/query?query=${Uri.encodeComponent(query)}'),
+        Uri.parse(
+          '$_baseUrl/clients/search/query?query=${Uri.encodeComponent(query)}',
+        ),
       );
 
       if (response.statusCode == 200) {
@@ -203,7 +210,7 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
 
   void _onClientSearchChanged(String value) {
     if (_debounce?.isActive ?? false) _debounce!.cancel();
-    
+
     _debounce = Timer(const Duration(milliseconds: 500), () {
       if (mounted) _searchClients(value);
     });
@@ -280,16 +287,32 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
 
         final List<_QuotationItemRow> loadedItems = [];
         for (final it in (data['items'] as List)) {
-          loadedItems.add(_QuotationItemRow(
-            isPackageRow: it['package_id'] != null,
-            packageId: it['package_id'],
-            description: it['description'] ?? '',
-            qty: (it['qty'] ?? 1).toString(),
-            rate: double.tryParse(it['rate'].toString())?.toStringAsFixed(2) ?? '0.00',
-            tax: double.tryParse(it['tax_percent']?.toString() ?? '0.00')?.toStringAsFixed(2) ?? '0.00',
-            discount: double.tryParse(it['discount_amount']?.toString() ?? '0.00')?.toStringAsFixed(2) ?? '0.00',
-            paid: double.tryParse(it['paid_amount'].toString())?.toStringAsFixed(2) ?? '0.00',
-          ));
+          loadedItems.add(
+            _QuotationItemRow(
+              isPackageRow: it['package_id'] != null,
+              packageId: it['package_id'],
+              description: it['description'] ?? '',
+              qty: (it['qty'] ?? 1).toString(),
+              rate:
+                  double.tryParse(it['rate'].toString())?.toStringAsFixed(2) ??
+                  '0.00',
+              tax:
+                  double.tryParse(
+                    it['tax_percent']?.toString() ?? '0.00',
+                  )?.toStringAsFixed(2) ??
+                  '0.00',
+              discount:
+                  double.tryParse(
+                    it['discount_amount']?.toString() ?? '0.00',
+                  )?.toStringAsFixed(2) ??
+                  '0.00',
+              paid:
+                  double.tryParse(
+                    it['paid_amount'].toString(),
+                  )?.toStringAsFixed(2) ??
+                  '0.00',
+            ),
+          );
         }
 
         setState(() {
@@ -297,11 +320,17 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
           clientNameController.text = (data['client_name'] ?? '').toUpperCase();
           dateController.text = data['quotation_date'] ?? '';
           expiryController.text = data['expiry_date'] ?? '';
-          discountController.text = double.tryParse(data['discount'].toString())?.toStringAsFixed(2) ?? '0.00';
+          discountController.text =
+              double.tryParse(
+                data['discount'].toString(),
+              )?.toStringAsFixed(2) ??
+              '0.00';
           notesController.text = data['notes'] ?? notesController.text;
           termsController.text = data['terms'] ?? termsController.text;
           includeGST = data['include_gst'] == 1 || data['include_gst'] == true;
-          _items = loadedItems.isNotEmpty ? loadedItems : [_QuotationItemRow(isPackageRow: true)];
+          _items = loadedItems.isNotEmpty
+              ? loadedItems
+              : [_QuotationItemRow(isPackageRow: true)];
           _loadingExisting = false;
         });
       } else {
@@ -312,7 +341,10 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     }
   }
 
-  Future<void> _selectCalendarDate(BuildContext context, TextEditingController controller) async {
+  Future<void> _selectCalendarDate(
+    BuildContext context,
+    TextEditingController controller,
+  ) async {
     DateTime initialDate = DateTime.now();
     try {
       if (controller.text.isNotEmpty) {
@@ -384,7 +416,8 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
       if (response.statusCode == 200) {
         final body = jsonDecode(response.body);
         setState(() {
-          quotationNoController.text = body['data']['quotationNo'] ?? body['quotationNo'] ?? '';
+          quotationNoController.text =
+              body['data']['quotationNo'] ?? body['quotationNo'] ?? '';
         });
       } else {
         _setDefaultQuotationNumber();
@@ -404,7 +437,8 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     });
   }
 
-  double _parseAmount(String text) => double.tryParse(text.replaceAll(',', '')) ?? 0.0;
+  double _parseAmount(String text) =>
+      double.tryParse(text.replaceAll(',', '')) ?? 0.0;
 
   String _extractRateFromPrice(String price) {
     final digits = price.replaceAll(RegExp(r'[^0-9.]'), '');
@@ -413,19 +447,24 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
   }
 
   void _onPackageSelected(_QuotationItemRow row, int packageId) {
-    final pkg = _packages.firstWhere((p) => p['id'] == packageId, orElse: () => {});
+    final pkg = _packages.firstWhere(
+      (p) => p['id'] == packageId,
+      orElse: () => {},
+    );
     if (pkg.isEmpty) return;
- 
+
     final features = (pkg['features'] as List?)?.cast<String>() ?? [];
     final featuresList = features.isNotEmpty ? features.join('\n• ') : '';
- 
+
     setState(() {
       row.packageId = packageId;
       final packageTitle = pkg['title'] ?? '';
-      row.descriptionCtrl.text = featuresList.isEmpty 
-          ? packageTitle 
+      row.descriptionCtrl.text = featuresList.isEmpty
+          ? packageTitle
           : '$packageTitle\n• $featuresList';
-      row.rateCtrl.text = _extractRateFromPrice(pkg['price']?.toString() ?? '0');
+      row.rateCtrl.text = _extractRateFromPrice(
+        pkg['price']?.toString() ?? '0',
+      );
     });
   }
 
@@ -462,21 +501,32 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     return pending < 0 ? 0 : pending;
   }
 
-  Future<bool> _saveQuotation(double subtotal, double discount, double tax, double total, double paid, double balance) async {
+  Future<bool> _saveQuotation(
+    double subtotal,
+    double discount,
+    double tax,
+    double total,
+    double paid,
+    double balance,
+  ) async {
     final authService = Provider.of<AuthService>(context, listen: false);
     final token = authService.token;
 
-    final items = _items.map((row) => {
-      "packageId": row.packageId,
-      "description": row.descriptionCtrl.text.trim(),
-      "qty": int.tryParse(row.qtyCtrl.text) ?? 1,
-      "rate": _parseAmount(row.rateCtrl.text),
-      "tax": _parseAmount(row.taxCtrl.text),
-      "discount": _parseAmount(row.discountCtrl.text),
-      "amount": _rowAmount(row),
-      "paidAmount": _parseAmount(row.paidCtrl.text),
-      "pendingAmount": _rowPending(row),
-    }).toList();
+    final items = _items
+        .map(
+          (row) => {
+            "packageId": row.packageId,
+            "description": row.descriptionCtrl.text.trim(),
+            "qty": int.tryParse(row.qtyCtrl.text) ?? 1,
+            "rate": _parseAmount(row.rateCtrl.text),
+            "tax": _parseAmount(row.taxCtrl.text),
+            "discount": _parseAmount(row.discountCtrl.text),
+            "amount": _rowAmount(row),
+            "paidAmount": _parseAmount(row.paidCtrl.text),
+            "pendingAmount": _rowPending(row),
+          },
+        )
+        .toList();
 
     final payload = {
       "quotationNo": quotationNoController.text,
@@ -518,8 +568,12 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
       if (response.statusCode == 200 || response.statusCode == 201) {
         try {
           final savedBody = jsonDecode(response.body);
-          final savedNo = savedBody['data']?['quotationNo'] ?? savedBody['data']?['quotation_no'];
-          if (savedNo != null && savedNo.toString().trim().isNotEmpty && mounted) {
+          final savedNo =
+              savedBody['data']?['quotationNo'] ??
+              savedBody['data']?['quotation_no'];
+          if (savedNo != null &&
+              savedNo.toString().trim().isNotEmpty &&
+              mounted) {
             setState(() {
               quotationNoController.text = savedNo.toString().trim();
             });
@@ -529,37 +583,55 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
       } else {
         final body = jsonDecode(response.body);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(body['message'] ?? 'Failed to save quotation'),
-            backgroundColor: Colors.redAccent,
-          ));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(body['message'] ?? 'Failed to save quotation'),
+              backgroundColor: Colors.redAccent,
+            ),
+          );
         }
         return false;
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Cannot connect to server'),
-          backgroundColor: Colors.redAccent,
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Cannot connect to server'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
       }
       return false;
     }
   }
 
-  Future<Uint8List?> _generateQuotationPDFBytes(double subtotal, double discount, double total, double tax, double paid, double balance, [bool includeSopInPrint = false]) async {
+  Future<Uint8List?> _generateQuotationPDFBytes(
+    double subtotal,
+    double discount,
+    double total,
+    double tax,
+    double paid,
+    double balance, [
+    bool includeSopInPrint = false,
+  ]) async {
     try {
       final logoImage = pw.MemoryImage(
-        (await rootBundle.load('assets/images/godigital_logo.png')).buffer.asUint8List(),
+        (await rootBundle.load(
+          'assets/images/godigital_logo.png',
+        )).buffer.asUint8List(),
       );
       final sealImage = pw.MemoryImage(
-        (await rootBundle.load('assets/images/office_seal.png')).buffer.asUint8List(),
+        (await rootBundle.load(
+          'assets/images/office_seal.png',
+        )).buffer.asUint8List(),
       );
 
       final font = await PdfGoogleFonts.notoSansRegular();
       final fontBold = await PdfGoogleFonts.notoSansBold();
 
-      final pdf = pw.Document();
+      final pdf = pw.Document(
+        title: _quotationPdfFileName().replaceFirst(RegExp(r'\.pdf$'), ''),
+      );
 
       const PdfColor blue = PdfColor.fromInt(0xFF015DC2);
       const PdfColor white = PdfColor.fromInt(0xFFFFFFFF);
@@ -582,17 +654,23 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
           (_includeNotes ? notesController.text.split('\n').length + 2 : 0) +
           (_includeTerms ? termsController.text.split('\n').length + 1 : 0);
       final compactLayout = descriptionLineCount + supplementaryLineCount > 14;
-      final veryCompactLayout = descriptionLineCount + supplementaryLineCount > 22;
-      final itemTextSize = veryCompactLayout ? 7.5 : (compactLayout ? 8.5 : 10.0);
+      final veryCompactLayout =
+          descriptionLineCount + supplementaryLineCount > 22;
+      final itemTextSize = veryCompactLayout
+          ? 7.5
+          : (compactLayout ? 8.5 : 10.0);
       final itemPadding = veryCompactLayout ? 3.0 : (compactLayout ? 4.5 : 8.0);
       final summaryTextSize = compactLayout ? 10.0 : 12.0;
-      final supplementaryTextSize = veryCompactLayout ? 7.0 : (compactLayout ? 8.0 : 9.0);
+      final supplementaryTextSize = veryCompactLayout
+          ? 7.0
+          : (compactLayout ? 8.0 : 9.0);
       final sealSize = compactLayout ? 60.0 : 80.0;
 
       String formatAmount(double value) =>
           NumberFormat('#,##,##0', 'en_IN').format(value.round());
 
-      pw.Widget tableCell(String text, {
+      pw.Widget tableCell(
+        String text, {
         bool bold = false,
         pw.Alignment align = pw.Alignment.centerLeft,
         double? fontSize,
@@ -644,20 +722,31 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
               ),
             pw.Container(
               color: blue,
-              padding: const pw.EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+              padding: const pw.EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: 7,
+              ),
               child: pw.Column(
                 mainAxisSize: pw.MainAxisSize.min,
                 children: [
                   pw.Text(
                     'GO DIGITAL',
                     textAlign: pw.TextAlign.center,
-                    style: pw.TextStyle(font: fontBold, fontSize: 10.5, color: white),
+                    style: pw.TextStyle(
+                      font: fontBold,
+                      fontSize: 10.5,
+                      color: white,
+                    ),
                   ),
                   pw.SizedBox(height: 2),
                   pw.Text(
                     'No. 14, Udhayasuriyan Nagar, Guduvancheri, Tamil Nadu 603202',
                     textAlign: pw.TextAlign.center,
-                    style: pw.TextStyle(font: font, fontSize: 8.5, color: white),
+                    style: pw.TextStyle(
+                      font: font,
+                      fontSize: 8.5,
+                      color: white,
+                    ),
                   ),
                 ],
               ),
@@ -688,15 +777,22 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
               ),
             ),
             pw.SizedBox(height: 3),
-            pw.Text(
+            pw.SizedBox(width: double.infinity, child: pw.FittedBox(fit: pw.BoxFit.fill, child: pw.Text(
               'NAME: GO DIGITAL | BANK: IDFC FIRST BANK | A/C NO: 10075087276 | BRANCH: KILPAUK | IFSC: IDFB0080121',
-              style: pw.TextStyle(font: fontBold, fontSize: compactLayout ? 7.5 : 9.5, color: blue),
-            ),
+              style: pw.TextStyle(
+                font: fontBold,
+                fontSize: compactLayout ? 7.5 : 11.5,
+                color: blue,
+              ),
+            ))),
             pw.SizedBox(height: 3),
-            pw.Text(
-              'Office.  +91 94449 43094   |   Email. godigitalmadras@gmail.com   |   Website. www.godigital.ind.in',
-              style: pw.TextStyle(font: fontBold, fontSize: compactLayout ? 9 : 12),
-            ),
+            pw.SizedBox(width: double.infinity, child: pw.FittedBox(fit: pw.BoxFit.fill, child: pw.Text(
+              'Office: +91 94449 43094 | Email: godigitalmadras@gmail.com | Website: www.godigital.ind.in',
+              style: pw.TextStyle(
+                font: fontBold,
+                fontSize: 10,
+              ),
+            ))),
           ],
         ),
       );
@@ -731,12 +827,19 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                         pw.SizedBox(height: compactLayout ? 1 : 3),
 
                         pw.Container(
-                          decoration: pw.BoxDecoration(border: pw.Border.all(color: black, width: 1)),
+                          decoration: pw.BoxDecoration(
+                            border: pw.Border.all(color: black, width: 1),
+                          ),
                           child: pw.Column(
                             children: [
                               pw.Container(
                                 decoration: pw.BoxDecoration(
-                                  border: pw.Border(bottom: pw.BorderSide(color: black, width: 1)),
+                                  border: pw.Border(
+                                    bottom: pw.BorderSide(
+                                      color: black,
+                                      width: 1,
+                                    ),
+                                  ),
                                 ),
                                 child: pw.Row(
                                   children: [
@@ -745,10 +848,21 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                                       child: pw.Container(
                                         padding: const pw.EdgeInsets.all(10),
                                         decoration: pw.BoxDecoration(
-                                          border: pw.Border(right: pw.BorderSide(color: black, width: 1)),
+                                          border: pw.Border(
+                                            right: pw.BorderSide(
+                                              color: black,
+                                              width: 1,
+                                            ),
+                                          ),
                                         ),
                                         alignment: pw.Alignment.center,
-                                        child: pw.Text('GO DIGITAL', style: pw.TextStyle(font: fontBold, fontSize: 11)),
+                                        child: pw.Text(
+                                          'GO DIGITAL',
+                                          style: pw.TextStyle(
+                                            font: fontBold,
+                                            fontSize: 11,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                     pw.Expanded(
@@ -756,14 +870,32 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                                       child: pw.Container(
                                         padding: const pw.EdgeInsets.all(8),
                                         decoration: pw.BoxDecoration(
-                                          border: pw.Border(right: pw.BorderSide(color: black, width: 1)),
+                                          border: pw.Border(
+                                            right: pw.BorderSide(
+                                              color: black,
+                                              width: 1,
+                                            ),
+                                          ),
                                         ),
                                         child: pw.Column(
-                                          crossAxisAlignment: pw.CrossAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              pw.CrossAxisAlignment.center,
                                           children: [
-                                            pw.Text('Quotation No.', style: pw.TextStyle(font: fontBold, fontSize: 9)),
+                                            pw.Text(
+                                              'Quotation No.',
+                                              style: pw.TextStyle(
+                                                font: fontBold,
+                                                fontSize: 9,
+                                              ),
+                                            ),
                                             pw.SizedBox(height: 2),
-                                            pw.Text(quotationNoController.text, style: pw.TextStyle(font: font, fontSize: 10)),
+                                            pw.Text(
+                                              quotationNoController.text,
+                                              style: pw.TextStyle(
+                                                font: font,
+                                                fontSize: 10,
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       ),
@@ -773,11 +905,24 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                                       child: pw.Container(
                                         padding: const pw.EdgeInsets.all(8),
                                         child: pw.Column(
-                                          crossAxisAlignment: pw.CrossAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              pw.CrossAxisAlignment.center,
                                           children: [
-                                            pw.Text('Quotation Date', style: pw.TextStyle(font: fontBold, fontSize: 9)),
+                                            pw.Text(
+                                              'Quotation Date',
+                                              style: pw.TextStyle(
+                                                font: fontBold,
+                                                fontSize: 9,
+                                              ),
+                                            ),
                                             pw.SizedBox(height: 2),
-                                            pw.Text(dateController.text, style: pw.TextStyle(font: font, fontSize: 10)),
+                                            pw.Text(
+                                              dateController.text,
+                                              style: pw.TextStyle(
+                                                font: font,
+                                                fontSize: 10,
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       ),
@@ -789,15 +934,27 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                                 padding: const pw.EdgeInsets.all(10),
                                 alignment: pw.Alignment.centerLeft,
                                 child: pw.Column(
-                                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                                  crossAxisAlignment:
+                                      pw.CrossAxisAlignment.start,
                                   children: [
-                                    pw.Text('TO', style: pw.TextStyle(font: fontBold, fontSize: 10)),
+                                    pw.Text(
+                                      'TO',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: 10,
+                                      ),
+                                    ),
                                     pw.SizedBox(height: 2),
                                     pw.Container(
-                                      padding: const pw.EdgeInsets.only(left: 10),
+                                      padding: const pw.EdgeInsets.only(
+                                        left: 10,
+                                      ),
                                       child: pw.Text(
                                         clientNameController.text,
-                                        style: pw.TextStyle(font: font, fontSize: 10),
+                                        style: pw.TextStyle(
+                                          font: font,
+                                          fontSize: 10,
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -806,10 +963,11 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                             ],
                           ),
                         ),
-                        
+
                         pw.Table(
                           border: pw.TableBorder.all(color: black, width: 1),
-                          defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
+                          defaultVerticalAlignment:
+                              pw.TableCellVerticalAlignment.middle,
                           columnWidths: {
                             0: const pw.FixedColumnWidth(40),
                             1: const pw.FlexColumnWidth(2),
@@ -821,45 +979,116 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                             pw.TableRow(
                               decoration: pw.BoxDecoration(color: grey),
                               children: [
-                                tableCell('S.No', bold: true, align: pw.Alignment.center),
-                                tableCell('DESCRIPTIONS', bold: true, align: pw.Alignment.center),
-                                tableCell('QTY', bold: true, align: pw.Alignment.center),
-                                tableCell('RATE', bold: true, align: pw.Alignment.center),
-                                tableCell('AMOUNT', bold: true, align: pw.Alignment.center),
+                                tableCell(
+                                  'S.No',
+                                  bold: true,
+                                  align: pw.Alignment.center,
+                                ),
+                                tableCell(
+                                  'DESCRIPTIONS',
+                                  bold: true,
+                                  align: pw.Alignment.center,
+                                ),
+                                tableCell(
+                                  'QTY',
+                                  bold: true,
+                                  align: pw.Alignment.center,
+                                ),
+                                tableCell(
+                                  'RATE',
+                                  bold: true,
+                                  align: pw.Alignment.center,
+                                ),
+                                tableCell(
+                                  'AMOUNT',
+                                  bold: true,
+                                  align: pw.Alignment.center,
+                                ),
                               ],
                             ),
 
                             for (int i = 0; i < validItems.length; i++)
-                              pw.TableRow(children: [
-                                tableCell((i + 1).toString(), align: pw.Alignment.center),
-                                pw.Container(
-                                  padding: pw.EdgeInsets.all(itemPadding),
-                                  alignment: pw.Alignment.centerLeft,
-                                  child: validItems[i].descriptionCtrl.text.isEmpty 
-                                      ? pw.Text('-', style: pw.TextStyle(font: font, fontSize: itemTextSize))
-                                      : pw.Column(
-                                          crossAxisAlignment: pw.CrossAxisAlignment.start,
-                                          children: [
-                                            pw.Text(
-                                              validItems[i].descriptionCtrl.text.split('\n')[0],
-                                              style: pw.TextStyle(font: fontBold, fontSize: itemTextSize, color: black),
+                              pw.TableRow(
+                                children: [
+                                  tableCell(
+                                    (i + 1).toString(),
+                                    align: pw.Alignment.center,
+                                  ),
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(itemPadding),
+                                    alignment: pw.Alignment.centerLeft,
+                                    child:
+                                        validItems[i]
+                                            .descriptionCtrl
+                                            .text
+                                            .isEmpty
+                                        ? pw.Text(
+                                            '-',
+                                            style: pw.TextStyle(
+                                              font: font,
+                                              fontSize: itemTextSize,
                                             ),
-                                            ...validItems[i].descriptionCtrl.text.split('\n').skip(1).map((line) {
-                                              return pw.Padding(
-                                                padding: pw.EdgeInsets.only(top: compactLayout ? 1 : 2),
-                                                child: pw.Text(
-                                                  line.trim(),
-                                                  style: pw.TextStyle(font: font, fontSize: itemTextSize, color: black),
+                                          )
+                                        : pw.Column(
+                                            crossAxisAlignment:
+                                                pw.CrossAxisAlignment.start,
+                                            children: [
+                                              pw.Text(
+                                                validItems[i]
+                                                    .descriptionCtrl
+                                                    .text
+                                                    .split('\n')[0],
+                                                style: pw.TextStyle(
+                                                  font: fontBold,
+                                                  fontSize: itemTextSize,
+                                                  color: black,
                                                 ),
-                                              );
-                                            }),
-                                          ],
-                                        ),
-                                ),
-                                tableCell((int.tryParse(validItems[i].qtyCtrl.text) ?? 1).toString(), align: pw.Alignment.center),
-                                tableCell(formatAmount(_parseAmount(validItems[i].rateCtrl.text)), align: pw.Alignment.center),
-                                tableCell(formatAmount(_rowAmount(validItems[i])), align: pw.Alignment.center),
-                              ]),
+                                              ),
+                                              ...validItems[i]
+                                                  .descriptionCtrl
+                                                  .text
+                                                  .split('\n')
+                                                  .skip(1)
+                                                  .map((line) {
+                                                    return pw.Padding(
+                                                      padding:
+                                                          pw.EdgeInsets.only(
+                                                            top: compactLayout
+                                                                ? 1
+                                                                : 2,
+                                                          ),
+                                                      child: pw.Text(
+                                                        line.trim(),
+                                                        style: pw.TextStyle(
+                                                          font: font,
+                                                          fontSize:
+                                                              itemTextSize,
+                                                          color: black,
+                                                        ),
+                                                      ),
+                                                    );
+                                                  }),
+                                            ],
+                                          ),
+                                  ),
+                                  tableCell(
+                                    (int.tryParse(validItems[i].qtyCtrl.text) ??
+                                            1)
+                                        .toString(),
+                                    align: pw.Alignment.center,
+                                  ),
+                                  tableCell(
+                                    formatAmount(
+                                      _parseAmount(validItems[i].rateCtrl.text),
+                                    ),
+                                    align: pw.Alignment.center,
+                                  ),
+                                  tableCell(
+                                    formatAmount(_rowAmount(validItems[i])),
+                                    align: pw.Alignment.center,
+                                  ),
+                                ],
+                              ),
                           ],
                         ),
 
@@ -870,90 +1099,193 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                             1: const pw.FixedColumnWidth(65),
                           },
                           children: [
-                            pw.TableRow(children: [
-                              pw.Container(
-                                padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
-                                alignment: pw.Alignment.center,
-                                child: pw.Text('TOTAL AMOUNT', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
-                              ),
-                              pw.Container(
-                                padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
-                                alignment: pw.Alignment.center,
-                                child: pw.Text('₹ ${formatAmount(subtotal)} /-', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
-                              ),
-                            ]),
+                            pw.TableRow(
+                              children: [
+                                pw.Container(
+                                  padding: pw.EdgeInsets.all(
+                                    compactLayout ? 3 : 4,
+                                  ),
+                                  alignment: pw.Alignment.center,
+                                  child: pw.Text(
+                                    'TOTAL AMOUNT',
+                                    style: pw.TextStyle(
+                                      font: fontBold,
+                                      fontSize: summaryTextSize,
+                                    ),
+                                  ),
+                                ),
+                                pw.Container(
+                                  padding: pw.EdgeInsets.all(
+                                    compactLayout ? 3 : 4,
+                                  ),
+                                  alignment: pw.Alignment.center,
+                                  child: pw.Text(
+                                    '₹ ${formatAmount(subtotal)} /-',
+                                    style: pw.TextStyle(
+                                      font: fontBold,
+                                      fontSize: summaryTextSize,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
 
                             if (discount > 0)
-                              pw.TableRow(children: [
-                                pw.Container(
-                                  padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
-                                  alignment: pw.Alignment.center,
-                                  child: pw.Text('DISCOUNT', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
-                                ),
-                                pw.Container(
-                                  padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
-                                  alignment: pw.Alignment.center,
-                                  child: pw.Text('₹ ${formatAmount(discount)} /-', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
-                                ),
-                              ]),
+                              pw.TableRow(
+                                children: [
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      'DISCOUNT',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      '₹ ${formatAmount(discount)} /-',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
 
                             if (tax > 0)
-                              pw.TableRow(children: [
-                                pw.Container(
-                                  padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
-                                  alignment: pw.Alignment.center,
-                                  child: pw.Text('TAX (18% GST)', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
-                                ),
-                                pw.Container(
-                                  padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
-                                  alignment: pw.Alignment.center,
-                                  child: pw.Text('₹ ${formatAmount(tax)} /-', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
-                                ),
-                              ]),
+                              pw.TableRow(
+                                children: [
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      'TAX (18% GST)',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                  pw.Container(
+                                    padding: pw.EdgeInsets.all(
+                                      compactLayout ? 3 : 4,
+                                    ),
+                                    alignment: pw.Alignment.center,
+                                    child: pw.Text(
+                                      '₹ ${formatAmount(tax)} /-',
+                                      style: pw.TextStyle(
+                                        font: fontBold,
+                                        fontSize: summaryTextSize,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
 
-                            pw.TableRow(children: [
-                              pw.Container(
-                                padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
-                                alignment: pw.Alignment.center,
-                                child: pw.Text('GRAND TOTAL', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
-                              ),
-                              pw.Container(
-                                padding: pw.EdgeInsets.all(compactLayout ? 3 : 4),
-                                alignment: pw.Alignment.center,
-                                child: pw.Text('₹ ${formatAmount(total)} /-', style: pw.TextStyle(font: fontBold, fontSize: summaryTextSize)),
-                              ),
-                            ]),
+                            pw.TableRow(
+                              children: [
+                                pw.Container(
+                                  padding: pw.EdgeInsets.all(
+                                    compactLayout ? 3 : 4,
+                                  ),
+                                  alignment: pw.Alignment.center,
+                                  child: pw.Text(
+                                    'GRAND TOTAL',
+                                    style: pw.TextStyle(
+                                      font: fontBold,
+                                      fontSize: summaryTextSize,
+                                    ),
+                                  ),
+                                ),
+                                pw.Container(
+                                  padding: pw.EdgeInsets.all(
+                                    compactLayout ? 3 : 4,
+                                  ),
+                                  alignment: pw.Alignment.center,
+                                  child: pw.Text(
+                                    '₹ ${formatAmount(total)} /-',
+                                    style: pw.TextStyle(
+                                      font: fontBold,
+                                      fontSize: summaryTextSize,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ],
                         ),
-                        
+
                         pw.SizedBox(height: compactLayout ? 4 : 10),
 
-                        if (_includeNotes && notesController.text.isNotEmpty) ...[
-                          pw.Text('Notes', style: pw.TextStyle(font: fontBold, fontSize: veryCompactLayout ? 6.5 : 8)),
+                        if (_includeNotes &&
+                            notesController.text.isNotEmpty) ...[
+                          pw.Text(
+                            'Notes',
+                            style: pw.TextStyle(
+                              font: fontBold,
+                              fontSize: veryCompactLayout ? 6.5 : 8,
+                            ),
+                          ),
                           pw.SizedBox(height: compactLayout ? 1 : 2),
                           if (expiryController.text.isNotEmpty)
-                            pw.Text('Valid until: ${expiryController.text}', style: pw.TextStyle(font: fontBold, fontSize: supplementaryTextSize, color: blue)),
+                            pw.Text(
+                              'Valid until: ${expiryController.text}',
+                              style: pw.TextStyle(
+                                font: fontBold,
+                                fontSize: supplementaryTextSize,
+                                color: blue,
+                              ),
+                            ),
                           ...notesController.text.split('\n').map((note) {
                             return pw.Padding(
-                              padding: pw.EdgeInsets.only(bottom: compactLayout ? 1 : 2),
+                              padding: pw.EdgeInsets.only(
+                                bottom: compactLayout ? 1 : 2,
+                              ),
                               child: pw.Text(
                                 note.trim().isEmpty ? '' : note.trim(),
-                                style: pw.TextStyle(font: font, fontSize: supplementaryTextSize),
+                                style: pw.TextStyle(
+                                  font: font,
+                                  fontSize: supplementaryTextSize,
+                                ),
                               ),
                             );
                           }),
                           pw.SizedBox(height: compactLayout ? 3 : 6),
                         ],
 
-                        if (_includeTerms && termsController.text.isNotEmpty) ...[
-                          pw.Text('Terms & Conditions', style: pw.TextStyle(font: fontBold, fontSize: veryCompactLayout ? 6.5 : 8)),
+                        if (_includeTerms &&
+                            termsController.text.isNotEmpty) ...[
+                          pw.Text(
+                            'Terms & Conditions',
+                            style: pw.TextStyle(
+                              font: fontBold,
+                              fontSize: veryCompactLayout ? 6.5 : 8,
+                            ),
+                          ),
                           pw.SizedBox(height: compactLayout ? 1 : 2),
                           ...termsController.text.split('\n').map((term) {
                             return pw.Padding(
-                              padding: pw.EdgeInsets.only(bottom: compactLayout ? 1 : 2),
+                              padding: pw.EdgeInsets.only(
+                                bottom: compactLayout ? 1 : 2,
+                              ),
                               child: pw.Text(
                                 term.trim().isEmpty ? '' : term.trim(),
-                                style: pw.TextStyle(font: font, fontSize: supplementaryTextSize),
+                                style: pw.TextStyle(
+                                  font: font,
+                                  fontSize: supplementaryTextSize,
+                                ),
                               ),
                             );
                           }),
@@ -972,14 +1304,16 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
         ),
       );
 
-            // Only for Save & Print / Print Quotation: append original two SOP pages.
+      // Only for Save & Print / Print Quotation: append original two SOP pages.
       // The quotation's existing PDF page(s), layout and calculations are unchanged.
       if (includeSopInPrint) {
         for (final sopAssetPath in <String>[
           'assets/images/quotation_sop_page_1.png',
           'assets/images/quotation_sop_page_2.png',
         ]) {
-          final sopBytes = (await rootBundle.load(sopAssetPath)).buffer.asUint8List();
+          final sopBytes = (await rootBundle.load(
+            sopAssetPath,
+          )).buffer.asUint8List();
           final sopImage = pw.MemoryImage(sopBytes);
           pdf.addPage(
             pw.Page(
@@ -999,7 +1333,7 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
       }
       return await pdf.save();
     } catch (e) {
-      return null; 
+      return null;
     }
   }
 
@@ -1008,10 +1342,10 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     final clientName = rawClientName.isEmpty
         ? 'client'
         : rawClientName
-            .replaceAll(RegExp(r'[\\/:*?"<>|]+'), ' ')
-            .replaceAll(RegExp(r'\s+'), ' ')
-            .trim()
-            .toLowerCase();
+              .replaceAll(RegExp(r'[\\/:*?"<>|]+'), ' ')
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim()
+              .toLowerCase();
 
     DateTime documentDate;
     try {
@@ -1024,9 +1358,23 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     return '$clientName - quotation - $monthYear.pdf';
   }
 
-  Future<void> _shareQuotationPDF(double subtotal, double discount, double total, double tax, double paid, double balance) async {
+  Future<void> _shareQuotationPDF(
+    double subtotal,
+    double discount,
+    double total,
+    double tax,
+    double paid,
+    double balance,
+  ) async {
     try {
-      final pdfBytes = await _generateQuotationPDFBytes(subtotal, discount, total, tax, paid, balance);
+      final pdfBytes = await _generateQuotationPDFBytes(
+        subtotal,
+        discount,
+        total,
+        tax,
+        paid,
+        balance,
+      );
       if (pdfBytes == null || pdfBytes.isEmpty) return;
 
       final fileName = _quotationPdfFileName();
@@ -1037,7 +1385,8 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
 
         await Share.shareXFiles(
           [XFile(file.path)],
-          text: 'Please find the quotation attached: ${quotationNoController.text}',
+          text:
+              'Please find the quotation attached: ${quotationNoController.text}',
           subject: fileName.replaceAll('.pdf', ''),
         );
         return;
@@ -1046,13 +1395,28 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
       await Printing.sharePdf(bytes: pdfBytes, filename: fileName);
     } catch (e) {}
   }
-  
-  Future<void> _printQuotation(double subtotal, double discount, double total, double tax, double paid, double balance) async {
+
+  Future<void> _printQuotation(
+    double subtotal,
+    double discount,
+    double total,
+    double tax,
+    double paid,
+    double balance,
+  ) async {
     try {
-      final pdfBytes = await _generateQuotationPDFBytes(subtotal, discount, total, tax, paid, balance, true);
+      final pdfBytes = await _generateQuotationPDFBytes(
+        subtotal,
+        discount,
+        total,
+        tax,
+        paid,
+        balance,
+        true,
+      );
       if (pdfBytes == null || pdfBytes.isEmpty) return;
 
-      await Printing.layoutPdf(
+      await printNamedPdf(
         onLayout: (PdfPageFormat format) async => pdfBytes,
         name: _quotationPdfFileName(),
         format: PdfPageFormat.a4,
@@ -1074,33 +1438,64 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  width: 56, height: 56,
-                  decoration: const BoxDecoration(color: Color(0xFFDCFCE7), shape: BoxShape.circle),
-                  child: const Icon(Icons.check_rounded, color: Color(0xFF16A34A), size: 32),
+                  width: 56,
+                  height: 56,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFDCFCE7),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.check_rounded,
+                    color: Color(0xFF16A34A),
+                    size: 32,
+                  ),
                 ),
                 const SizedBox(height: 16),
-                const Text("Quotation Saved Successfully",
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                const Text(
+                  "Quotation Saved Successfully",
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
                 const SizedBox(height: 8),
-                Text("${quotationNoController.text} has been saved.",
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+                Text(
+                  "${quotationNoController.text} has been saved.",
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
                 const SizedBox(height: 24),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
                     onPressed: () {
                       Navigator.pop(context);
-                      Navigator.pushNamedAndRemoveUntil(context, '/quotations', (route) => false);
+                      Navigator.pushNamedAndRemoveUntil(
+                        context,
+                        '/quotations',
+                        (route) => false,
+                      );
                     },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF0052CC),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       elevation: 0,
                     ),
-                    child: const Text("Go to Quotations",
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                    child: const Text(
+                      "Go to Quotations",
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -1217,7 +1612,8 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final isMobile = constraints.maxWidth < 700;
-          final isTablet = constraints.maxWidth >= 700 && constraints.maxWidth < 1050;
+          final isTablet =
+              constraints.maxWidth >= 700 && constraints.maxWidth < 1050;
 
           return SingleChildScrollView(
             padding: EdgeInsets.only(
@@ -1256,21 +1652,36 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                                     color: Colors.white.withValues(alpha: .14),
                                     borderRadius: BorderRadius.circular(12),
                                   ),
-                                  child: const Icon(Icons.request_quote_rounded, color: Colors.white, size: 22),
+                                  child: const Icon(
+                                    Icons.request_quote_rounded,
+                                    color: Colors.white,
+                                    size: 22,
+                                  ),
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         pageTitle.toUpperCase(),
-                                        style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w900,
+                                        ),
                                       ),
                                       const SizedBox(height: 3),
                                       Text(
-                                        _viewOnly ? "Review quotation details" : "Create and manage quotation",
-                                        style: const TextStyle(color: Color(0xFFDCE8FF), fontSize: 11, fontWeight: FontWeight.w500),
+                                        _viewOnly
+                                            ? "Review quotation details"
+                                            : "Create and manage quotation",
+                                        style: const TextStyle(
+                                          color: Color(0xFFDCE8FF),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w500,
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -1311,7 +1722,11 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                                 color: Colors.white.withValues(alpha: .14),
                                 borderRadius: BorderRadius.circular(14),
                               ),
-                              child: const Icon(Icons.request_quote_rounded, color: Colors.white, size: 25),
+                              child: const Icon(
+                                Icons.request_quote_rounded,
+                                color: Colors.white,
+                                size: 25,
+                              ),
                             ),
                             const SizedBox(width: 14),
                             Expanded(
@@ -1320,17 +1735,31 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                                 children: [
                                   const Text(
                                     "QUOTATION CENTER",
-                                    style: TextStyle(color: Color(0xFFBFD5FF), fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w800),
+                                    style: TextStyle(
+                                      color: Color(0xFFBFD5FF),
+                                      fontSize: 10,
+                                      letterSpacing: 1.2,
+                                      fontWeight: FontWeight.w800,
+                                    ),
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
                                     pageTitle,
-                                    style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w900,
+                                    ),
                                   ),
                                   const SizedBox(height: 3),
                                   Text(
-                                    _viewOnly ? "Review quotation details and print" : "Create, update and print professional quotations",
-                                    style: const TextStyle(color: Color(0xFFDCE8FF), fontSize: 11),
+                                    _viewOnly
+                                        ? "Review quotation details and print"
+                                        : "Create, update and print professional quotations",
+                                    style: const TextStyle(
+                                      color: Color(0xFFDCE8FF),
+                                      fontSize: 11,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -1345,7 +1774,9 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                               const SizedBox(width: 10),
                               _heroActionButton(
                                 icon: Icons.save_rounded,
-                                label: _isSaving ? "Saving..." : "Save Quotation",
+                                label: _isSaving
+                                    ? "Saving..."
+                                    : "Save Quotation",
                                 onTap: _isSaving ? null : saveQuotation,
                               ),
                             ],
@@ -1363,29 +1794,51 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                   child: isMobile
                       ? Column(
                           children: [
-                            _buildInlineFormInput("Quotation No", quotationNoController, readOnly: true, fillColor: const Color(0xFFEFF6FF)),
+                            _buildInlineFormInput(
+                              "Quotation No",
+                              quotationNoController,
+                              readOnly: true,
+                              fillColor: const Color(0xFFEFF6FF),
+                            ),
                             const SizedBox(height: 12),
-                            _buildDatePickerFormInput("Quotation Date", dateController),
+                            _buildDatePickerFormInput(
+                              "Quotation Date",
+                              dateController,
+                            ),
                             const SizedBox(height: 12),
                             _buildClientNameDropdown(),
                             const SizedBox(height: 12),
-                            _buildDatePickerFormInput("Expire Date", expiryController),
+                            _buildDatePickerFormInput(
+                              "Expire Date",
+                              expiryController,
+                            ),
                           ],
                         )
                       : Row(
                           children: [
                             Expanded(
-                              child: _buildInlineFormInput("Quotation No", quotationNoController, readOnly: true, fillColor: const Color(0xFFEFF6FF)),
+                              child: _buildInlineFormInput(
+                                "Quotation No",
+                                quotationNoController,
+                                readOnly: true,
+                                fillColor: const Color(0xFFEFF6FF),
+                              ),
                             ),
                             const SizedBox(width: 14),
                             Expanded(
-                              child: _buildDatePickerFormInput("Quotation Date", dateController),
+                              child: _buildDatePickerFormInput(
+                                "Quotation Date",
+                                dateController,
+                              ),
                             ),
                             const SizedBox(width: 14),
                             Expanded(child: _buildClientNameDropdown()),
                             const SizedBox(width: 14),
                             Expanded(
-                              child: _buildDatePickerFormInput("Expire Date", expiryController),
+                              child: _buildDatePickerFormInput(
+                                "Expire Date",
+                                expiryController,
+                              ),
                             ),
                           ],
                         ),
@@ -1401,10 +1854,18 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                   trailing: !_viewOnly
                       ? TextButton.icon(
                           onPressed: _addSection,
-                          icon: const Icon(Icons.add_rounded, size: 17, color: Color(0xFF0052CC)),
+                          icon: const Icon(
+                            Icons.add_rounded,
+                            size: 17,
+                            color: Color(0xFF0052CC),
+                          ),
                           label: const Text(
                             "Add Item",
-                            style: TextStyle(color: Color(0xFF0052CC), fontSize: 11, fontWeight: FontWeight.w800),
+                            style: TextStyle(
+                              color: Color(0xFF0052CC),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         )
                       : null,
@@ -1501,7 +1962,9 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                               foregroundColor: const Color(0xFF475569),
                               side: const BorderSide(color: Color(0xFFCBD5E1)),
                               padding: const EdgeInsets.symmetric(vertical: 13),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
                           ),
                         ),
@@ -1512,17 +1975,25 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                               onPressed: _isSaving ? null : saveQuotation,
                               icon: _isSaving
                                   ? const SizedBox(
-                                      width: 16, height: 16,
-                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
                                     )
                                   : const Icon(Icons.save_rounded, size: 17),
                               label: const Text("Save Quotation"),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF0052CC),
                                 foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 13),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 13,
+                                ),
                                 elevation: 0,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
                               ),
                             ),
                           ),
@@ -1556,7 +2027,9 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                 side: BorderSide(color: Colors.white.withValues(alpha: .38)),
                 backgroundColor: Colors.white.withValues(alpha: .08),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
             )
           : ElevatedButton.icon(
@@ -1568,7 +2041,9 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                 foregroundColor: const Color(0xFF0052CC),
                 elevation: 0,
                 padding: const EdgeInsets.symmetric(horizontal: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
             ),
     );
@@ -1631,10 +2106,7 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
             ),
           ),
           const Divider(height: 1, color: Color(0xFFF1F5F9)),
-          Padding(
-            padding: EdgeInsets.all(isMobile ? 14 : 18),
-            child: child,
-          ),
+          Padding(padding: EdgeInsets.all(isMobile ? 14 : 18), child: child),
         ],
       ),
     );
@@ -1653,12 +2125,50 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
           child: Row(
             children: const [
               SizedBox(width: 34, child: Text("S.No", style: _tableLabelStyle)),
-              Expanded(flex: 4, child: Text("Description", style: _tableLabelStyle)),
-              SizedBox(width: 78, child: Text("Rate", textAlign: TextAlign.center, style: _tableLabelStyle)),
-              SizedBox(width: 52, child: Text("QTY", textAlign: TextAlign.center, style: _tableLabelStyle)),
-              SizedBox(width: 62, child: Text("Tax %", textAlign: TextAlign.center, style: _tableLabelStyle)),
-              SizedBox(width: 76, child: Text("Discount", textAlign: TextAlign.center, style: _tableLabelStyle)),
-              SizedBox(width: 92, child: Text("Amount", textAlign: TextAlign.center, style: _tableLabelStyle)),
+              Expanded(
+                flex: 4,
+                child: Text("Description", style: _tableLabelStyle),
+              ),
+              SizedBox(
+                width: 78,
+                child: Text(
+                  "Rate",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
+              ),
+              SizedBox(
+                width: 52,
+                child: Text(
+                  "QTY",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
+              ),
+              SizedBox(
+                width: 62,
+                child: Text(
+                  "Tax %",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
+              ),
+              SizedBox(
+                width: 76,
+                child: Text(
+                  "Discount",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
+              ),
+              SizedBox(
+                width: 92,
+                child: Text(
+                  "Amount",
+                  textAlign: TextAlign.center,
+                  style: _tableLabelStyle,
+                ),
+              ),
               SizedBox(width: 28),
             ],
           ),
@@ -1675,7 +2185,11 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
                       (i + 1).toString().padLeft(2, '0'),
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF64748B)),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF64748B),
+                      ),
                     ),
                   ),
                 ),
@@ -1694,28 +2208,50 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                 ),
                 SizedBox(
                   width: 78,
-                  child: _buildInnerNumInput(_items[i].rateCtrl, textAlign: TextAlign.center, readOnly: _viewOnly, onChanged: () => setState(() {})),
+                  child: _buildInnerNumInput(
+                    _items[i].rateCtrl,
+                    textAlign: TextAlign.center,
+                    readOnly: _viewOnly,
+                    onChanged: () => setState(() {}),
+                  ),
                 ),
                 const SizedBox(width: 5),
                 SizedBox(
                   width: 52,
-                  child: _buildInnerNumInput(_items[i].qtyCtrl, textAlign: TextAlign.center, readOnly: _viewOnly, onChanged: () => setState(() {})),
+                  child: _buildInnerNumInput(
+                    _items[i].qtyCtrl,
+                    textAlign: TextAlign.center,
+                    readOnly: _viewOnly,
+                    onChanged: () => setState(() {}),
+                  ),
                 ),
                 const SizedBox(width: 5),
                 SizedBox(
                   width: 62,
-                  child: _buildInnerNumInput(_items[i].taxCtrl, textAlign: TextAlign.center, readOnly: _viewOnly, onChanged: () => setState(() {})),
+                  child: _buildInnerNumInput(
+                    _items[i].taxCtrl,
+                    textAlign: TextAlign.center,
+                    readOnly: _viewOnly,
+                    onChanged: () => setState(() {}),
+                  ),
                 ),
                 const SizedBox(width: 5),
                 SizedBox(
                   width: 76,
-                  child: _buildInnerNumInput(_items[i].discountCtrl, textAlign: TextAlign.center, readOnly: _viewOnly, onChanged: () => setState(() {})),
+                  child: _buildInnerNumInput(
+                    _items[i].discountCtrl,
+                    textAlign: TextAlign.center,
+                    readOnly: _viewOnly,
+                    onChanged: () => setState(() {}),
+                  ),
                 ),
                 SizedBox(
                   width: 92,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: _amountChip("₹${_rowAmount(_items[i]).toStringAsFixed(2)}"),
+                    child: _amountChip(
+                      "₹${_rowAmount(_items[i]).toStringAsFixed(2)}",
+                    ),
                   ),
                 ),
                 SizedBox(
@@ -1725,11 +2261,15 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                     child: _viewOnly
                         ? const SizedBox.shrink()
                         : IconButton(
-                            onPressed: _items.length > 1 ? () => _removeRow(i) : null,
+                            onPressed: _items.length > 1
+                                ? () => _removeRow(i)
+                                : null,
                             icon: Icon(
                               Icons.delete_outline_rounded,
                               size: 18,
-                              color: _items.length > 1 ? const Color(0xFFDC2626) : const Color(0xFFCBD5E1),
+                              color: _items.length > 1
+                                  ? const Color(0xFFDC2626)
+                                  : const Color(0xFFCBD5E1),
                             ),
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(),
@@ -1763,7 +2303,8 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
           Row(
             children: [
               Container(
-                width: 28, height: 28,
+                width: 28,
+                height: 28,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: const Color(0xFFEFF6FF),
@@ -1771,16 +2312,26 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                 ),
                 child: Text(
                   "${index + 1}",
-                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF0052CC)),
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0052CC),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  row.descriptionCtrl.text.isNotEmpty ? row.descriptionCtrl.text.split('\n').first : "Quotation Item ${index + 1}",
+                  row.descriptionCtrl.text.isNotEmpty
+                      ? row.descriptionCtrl.text.split('\n').first
+                      : "Quotation Item ${index + 1}",
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0F172A),
+                  ),
                 ),
               ),
               if (!_viewOnly)
@@ -1789,28 +2340,59 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                   icon: Icon(
                     Icons.delete_outline_rounded,
                     size: 18,
-                    color: _items.length > 1 ? const Color(0xFFDC2626) : const Color(0xFFCBD5E1),
+                    color: _items.length > 1
+                        ? const Color(0xFFDC2626)
+                        : const Color(0xFFCBD5E1),
                   ),
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
                 ),
             ],
           ),
           const SizedBox(height: 10),
-          row.isPackageRow ? _buildBeautifulPackageDropdown(row) : _buildDescriptionField(row),
+          row.isPackageRow
+              ? _buildBeautifulPackageDropdown(row)
+              : _buildDescriptionField(row),
           const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
-                child: _mobileItemField("Rate", _buildInnerNumInput(row.rateCtrl, textAlign: TextAlign.center, readOnly: _viewOnly, onChanged: () => setState(() {}))),
+                child: _mobileItemField(
+                  "Rate",
+                  _buildInnerNumInput(
+                    row.rateCtrl,
+                    textAlign: TextAlign.center,
+                    readOnly: _viewOnly,
+                    onChanged: () => setState(() {}),
+                  ),
+                ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: _mobileItemField("Qty", _buildInnerNumInput(row.qtyCtrl, textAlign: TextAlign.center, readOnly: _viewOnly, onChanged: () => setState(() {}))),
+                child: _mobileItemField(
+                  "Qty",
+                  _buildInnerNumInput(
+                    row.qtyCtrl,
+                    textAlign: TextAlign.center,
+                    readOnly: _viewOnly,
+                    onChanged: () => setState(() {}),
+                  ),
+                ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: _mobileItemField("Tax %", _buildInnerNumInput(row.taxCtrl, textAlign: TextAlign.center, readOnly: _viewOnly, onChanged: () => setState(() {}))),
+                child: _mobileItemField(
+                  "Tax %",
+                  _buildInnerNumInput(
+                    row.taxCtrl,
+                    textAlign: TextAlign.center,
+                    readOnly: _viewOnly,
+                    onChanged: () => setState(() {}),
+                  ),
+                ),
               ),
             ],
           ),
@@ -1818,11 +2400,22 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
           Row(
             children: [
               Expanded(
-                child: _mobileItemField("Discount", _buildInnerNumInput(row.discountCtrl, textAlign: TextAlign.center, readOnly: _viewOnly, onChanged: () => setState(() {}))),
+                child: _mobileItemField(
+                  "Discount",
+                  _buildInnerNumInput(
+                    row.discountCtrl,
+                    textAlign: TextAlign.center,
+                    readOnly: _viewOnly,
+                    onChanged: () => setState(() {}),
+                  ),
+                ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: _mobileValueBox("Amount", "₹${amount.toStringAsFixed(2)}"),
+                child: _mobileValueBox(
+                  "Amount",
+                  "₹${amount.toStringAsFixed(2)}",
+                ),
               ),
             ],
           ),
@@ -1835,18 +2428,36 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 9,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF64748B),
+          ),
+        ),
         const SizedBox(height: 4),
         child,
       ],
     );
   }
 
-  Widget _mobileValueBox(String label, String value, {Color valueColor = const Color(0xFF0F172A)}) {
+  Widget _mobileValueBox(
+    String label,
+    String value, {
+    Color valueColor = const Color(0xFF0F172A),
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 9,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF64748B),
+          ),
+        ),
         const SizedBox(height: 4),
         Container(
           height: 38,
@@ -1861,7 +2472,11 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: valueColor),
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w900,
+              color: valueColor,
+            ),
           ),
         ),
       ],
@@ -1872,7 +2487,11 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     return Text(
       text,
       textAlign: TextAlign.center,
-      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: color),
+      style: TextStyle(
+        fontSize: 10.5,
+        fontWeight: FontWeight.w900,
+        color: color,
+      ),
     );
   }
 
@@ -1880,7 +2499,12 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _toggleTitle("Notes", Icons.sticky_note_2_outlined, _includeNotes, (value) => setState(() => _includeNotes = value)),
+        _toggleTitle(
+          "Notes",
+          Icons.sticky_note_2_outlined,
+          _includeNotes,
+          (value) => setState(() => _includeNotes = value),
+        ),
         const SizedBox(height: 8),
         TextField(
           controller: notesController,
@@ -1893,8 +2517,14 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
             filled: true,
             fillColor: const Color(0xFFF8FAFC),
             contentPadding: const EdgeInsets.all(11),
-            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFF0052CC))),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFF0052CC)),
+            ),
           ),
         ),
       ],
@@ -1905,7 +2535,12 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _toggleTitle("Terms & Conditions", Icons.gavel_outlined, _includeTerms, (value) => setState(() => _includeTerms = value)),
+        _toggleTitle(
+          "Terms & Conditions",
+          Icons.gavel_outlined,
+          _includeTerms,
+          (value) => setState(() => _includeTerms = value),
+        ),
         const SizedBox(height: 8),
         TextField(
           controller: termsController,
@@ -1918,15 +2553,26 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
             filled: true,
             fillColor: const Color(0xFFF8FAFC),
             contentPadding: const EdgeInsets.all(11),
-            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFF0052CC))),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFF0052CC)),
+            ),
           ),
         ),
       ],
     );
   }
 
-  Widget _toggleTitle(String label, IconData icon, bool value, ValueChanged<bool> onChanged) {
+  Widget _toggleTitle(
+    String label,
+    IconData icon,
+    bool value,
+    ValueChanged<bool> onChanged,
+  ) {
     return Row(
       children: [
         Checkbox(
@@ -1939,7 +2585,14 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
         Icon(icon, size: 16, color: const Color(0xFF0052CC)),
         const SizedBox(width: 7),
         Expanded(
-          child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF475569))),
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF475569),
+            ),
+          ),
         ),
       ],
     );
@@ -1975,29 +2628,63 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
           const SizedBox(height: 16),
           _buildSummaryLineItem("Subtotal", "₹${subtotal.toStringAsFixed(2)}"),
           const SizedBox(height: 11),
-          _buildSummaryLineItem("Total Amount", "₹${totalAmount.toStringAsFixed(2)}"),
+          _buildSummaryLineItem(
+            "Total Amount",
+            "₹${totalAmount.toStringAsFixed(2)}",
+          ),
           const SizedBox(height: 11),
-          _buildSummaryLineItem("Discount Total", "₹${totalDiscount.toStringAsFixed(2)}", textColor: const Color(0xFFDC2626)),
+          _buildSummaryLineItem(
+            "Discount Total",
+            "₹${totalDiscount.toStringAsFixed(2)}",
+            textColor: const Color(0xFFDC2626),
+          ),
           const SizedBox(height: 11),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text("Include 18% GST", style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: Color(0xFF475569))),
+              const Text(
+                "Include 18% GST",
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF475569),
+                ),
+              ),
               Switch(
                 value: includeGST,
                 activeThumbColor: const Color(0xFF0052CC),
-                onChanged: _viewOnly ? null : (val) => setState(() => includeGST = val),
+                onChanged: _viewOnly
+                    ? null
+                    : (val) => setState(() => includeGST = val),
               ),
             ],
           ),
           const SizedBox(height: 11),
-          _buildSummaryLineItem("Tax Total (GST)", "₹${taxTotal.toStringAsFixed(2)}"),
-          const Padding(padding: EdgeInsets.symmetric(vertical: 13), child: Divider(height: 1)),
-          _buildSummaryLineItem("Grand Total", "₹${grandTotal.toStringAsFixed(2)}", isBold: true, textColor: const Color(0xFF0052CC)),
+          _buildSummaryLineItem(
+            "Tax Total (GST)",
+            "₹${taxTotal.toStringAsFixed(2)}",
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 13),
+            child: Divider(height: 1),
+          ),
+          _buildSummaryLineItem(
+            "Grand Total",
+            "₹${grandTotal.toStringAsFixed(2)}",
+            isBold: true,
+            textColor: const Color(0xFF0052CC),
+          ),
           const SizedBox(height: 18),
           _savePrintButton(saveAndPrint),
           const SizedBox(height: 10),
-          _sharePdfButton(subtotal, totalDiscount, grandTotal, taxTotal, overallPaid, balanceAmount),
+          _sharePdfButton(
+            subtotal,
+            totalDiscount,
+            grandTotal,
+            taxTotal,
+            overallPaid,
+            balanceAmount,
+          ),
         ],
       ),
     );
@@ -2031,18 +2718,44 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
         children: [
           _summaryHeader(),
           const SizedBox(height: 14),
-          _mobileSummaryTile("Subtotal", "₹${subtotal.toStringAsFixed(2)}", Icons.calculate_outlined),
-          _mobileSummaryTile("Tax / GST", "₹${taxTotal.toStringAsFixed(2)}", Icons.percent_rounded),
-          _mobileSummaryTile("Discount", "₹${totalDiscount.toStringAsFixed(2)}", Icons.discount_outlined, valueColor: const Color(0xFFDC2626)),
-          _mobileSummaryTile("Total Amount", "₹${totalAmount.toStringAsFixed(2)}", Icons.receipt_long_outlined),
+          _mobileSummaryTile(
+            "Subtotal",
+            "₹${subtotal.toStringAsFixed(2)}",
+            Icons.calculate_outlined,
+          ),
+          _mobileSummaryTile(
+            "Tax / GST",
+            "₹${taxTotal.toStringAsFixed(2)}",
+            Icons.percent_rounded,
+          ),
+          _mobileSummaryTile(
+            "Discount",
+            "₹${totalDiscount.toStringAsFixed(2)}",
+            Icons.discount_outlined,
+            valueColor: const Color(0xFFDC2626),
+          ),
+          _mobileSummaryTile(
+            "Total Amount",
+            "₹${totalAmount.toStringAsFixed(2)}",
+            Icons.receipt_long_outlined,
+          ),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text("Include 18% GST", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B))),
+              const Text(
+                "Include 18% GST",
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF64748B),
+                ),
+              ),
               Switch(
                 value: includeGST,
                 activeThumbColor: const Color(0xFF0052CC),
-                onChanged: _viewOnly ? null : (val) => setState(() => includeGST = val),
+                onChanged: _viewOnly
+                    ? null
+                    : (val) => setState(() => includeGST = val),
               ),
             ],
           ),
@@ -2056,14 +2769,26 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
             ),
             child: Column(
               children: [
-                _buildSummaryLineItem("Grand Total", "₹${grandTotal.toStringAsFixed(2)}", isBold: true, textColor: const Color(0xFF0052CC)),
+                _buildSummaryLineItem(
+                  "Grand Total",
+                  "₹${grandTotal.toStringAsFixed(2)}",
+                  isBold: true,
+                  textColor: const Color(0xFF0052CC),
+                ),
               ],
             ),
           ),
           const SizedBox(height: 8),
           _savePrintButton(saveAndPrint),
           const SizedBox(height: 8),
-          _sharePdfButton(subtotal, totalDiscount, grandTotal, taxTotal, overallPaid, balanceAmount),
+          _sharePdfButton(
+            subtotal,
+            totalDiscount,
+            grandTotal,
+            taxTotal,
+            overallPaid,
+            balanceAmount,
+          ),
         ],
       ),
     );
@@ -2073,25 +2798,39 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     return Row(
       children: [
         Container(
-          width: 34, height: 34,
+          width: 34,
+          height: 34,
           decoration: BoxDecoration(
             color: const Color(0xFFEFF6FF),
             borderRadius: BorderRadius.circular(9),
           ),
-          child: const Icon(Icons.payments_outlined, size: 18, color: Color(0xFF0052CC)),
+          child: const Icon(
+            Icons.payments_outlined,
+            size: 18,
+            color: Color(0xFF0052CC),
+          ),
         ),
         const SizedBox(width: 9),
         const Expanded(
           child: Text(
             "Payment Summary",
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF0F172A),
+            ),
           ),
         ),
       ],
     );
   }
 
-  Widget _mobileSummaryTile(String label, String value, IconData icon, {Color valueColor = const Color(0xFF334155)}) {
+  Widget _mobileSummaryTile(
+    String label,
+    String value,
+    IconData icon, {
+    Color valueColor = const Color(0xFF334155),
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 9),
       child: Row(
@@ -2099,9 +2838,23 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
           Icon(icon, size: 15, color: const Color(0xFF64748B)),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B))),
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF64748B),
+              ),
+            ),
           ),
-          Text(value, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: valueColor)),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: valueColor,
+            ),
+          ),
         ],
       ),
     );
@@ -2114,43 +2867,76 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
       child: ElevatedButton.icon(
         onPressed: _isPrinting ? null : onPressed,
         icon: _isPrinting
-            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
             : const Icon(Icons.print_rounded, size: 18),
         label: Text(
           _viewOnly ? "Print Quotation" : "Save & Print Quotation",
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12),
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w900,
+            fontSize: 12,
+          ),
         ),
         style: ElevatedButton.styleFrom(
           backgroundColor: const Color(0xFF0052CC),
           foregroundColor: Colors.white,
           elevation: 0,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
         ),
       ),
     );
   }
 
-  Widget _sharePdfButton(double subtotal, double discount, double total, double tax, double paid, double balance) {
+  Widget _sharePdfButton(
+    double subtotal,
+    double discount,
+    double total,
+    double tax,
+    double paid,
+    double balance,
+  ) {
     return SizedBox(
       width: double.infinity,
       height: 44,
       child: OutlinedButton.icon(
-        onPressed: () => _shareQuotationPDF(subtotal, discount, total, tax, paid, balance),
-        icon: const Icon(Icons.share_outlined, size: 17, color: Color(0xFF0052CC)),
+        onPressed: () =>
+            _shareQuotationPDF(subtotal, discount, total, tax, paid, balance),
+        icon: const Icon(
+          Icons.share_outlined,
+          size: 17,
+          color: Color(0xFF0052CC),
+        ),
         label: const Text(
           "Share as PDF",
-          style: TextStyle(color: Color(0xFF0052CC), fontWeight: FontWeight.w800, fontSize: 12),
+          style: TextStyle(
+            color: Color(0xFF0052CC),
+            fontWeight: FontWeight.w800,
+            fontSize: 12,
+          ),
         ),
         style: OutlinedButton.styleFrom(
           side: const BorderSide(color: Color(0xFF93C5FD)),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
         ),
       ),
     );
   }
 
   Widget _buildBeautifulPackageDropdown(_QuotationItemRow row) {
-    final validValue = _packages.any((p) => p['id'] == row.packageId) ? row.packageId : null;
+    final validValue = _packages.any((p) => p['id'] == row.packageId)
+        ? row.packageId
+        : null;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -2165,11 +2951,17 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
           child: DropdownButton<int>(
             value: validValue,
             isExpanded: true,
-            hint: const Text("Select Package", style: TextStyle(fontSize: 12, color: Colors.grey)),
+            hint: const Text(
+              "Select Package",
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
             items: _packages.map((pkg) {
               return DropdownMenuItem<int>(
                 value: pkg['id'] as int,
-                child: Text(pkg['title'] ?? '', style: const TextStyle(fontSize: 12)),
+                child: Text(
+                  pkg['title'] ?? '',
+                  style: const TextStyle(fontSize: 12),
+                ),
               );
             }).toList(),
             onChanged: (val) {
@@ -2189,7 +2981,11 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
       children: [
         const Text(
           "Client Name",
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF475569),
+          ),
         ),
         const SizedBox(height: 6),
         CompositedTransformTarget(
@@ -2205,10 +3001,16 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
                 suffixIcon: _loadingClients
                     ? const Padding(
                         padding: EdgeInsets.all(10),
-                        child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
                       )
                     : const Icon(Icons.arrow_drop_down),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                ),
               ),
             ),
           ),
@@ -2217,11 +3019,21 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     );
   }
 
-  Widget _buildDatePickerFormInput(String label, TextEditingController controller) {
+  Widget _buildDatePickerFormInput(
+    String label,
+    TextEditingController controller,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF475569),
+          ),
+        ),
         const SizedBox(height: 6),
         SizedBox(
           height: 38,
@@ -2233,7 +3045,9 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
             decoration: InputDecoration(
               suffixIcon: const Icon(Icons.calendar_today_rounded, size: 14),
               contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
             ),
           ),
         ),
@@ -2241,11 +3055,23 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     );
   }
 
-  Widget _buildInlineFormInput(String label, TextEditingController controller, {bool readOnly = false, Color? fillColor}) {
+  Widget _buildInlineFormInput(
+    String label,
+    TextEditingController controller, {
+    bool readOnly = false,
+    Color? fillColor,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF475569),
+          ),
+        ),
         const SizedBox(height: 6),
         SizedBox(
           height: 38,
@@ -2257,7 +3083,9 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
               filled: fillColor != null,
               fillColor: fillColor,
               contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
             ),
           ),
         ),
@@ -2274,14 +3102,22 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
         style: const TextStyle(fontSize: 12),
         decoration: InputDecoration(
           hintText: "Description",
-          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 8,
+            vertical: 8,
+          ),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
         ),
       ),
     );
   }
 
-  Widget _buildInnerNumInput(TextEditingController controller, {required TextAlign textAlign, VoidCallback? onChanged, bool readOnly = false}) {
+  Widget _buildInnerNumInput(
+    TextEditingController controller, {
+    required TextAlign textAlign,
+    VoidCallback? onChanged,
+    bool readOnly = false,
+  }) {
     return SizedBox(
       height: 38,
       child: TextField(
@@ -2299,11 +3135,18 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     );
   }
 
-  Widget _buildSummaryLineItem(String label, String value, {bool isBold = false, Color? textColor}) {
+  Widget _buildSummaryLineItem(
+    String label,
+    String value, {
+    bool isBold = false,
+    Color? textColor,
+  }) {
     final style = TextStyle(
       fontSize: isBold ? 14 : 13,
       fontWeight: isBold ? FontWeight.bold : FontWeight.w500,
-      color: textColor ?? (isBold ? const Color(0xFF0F172A) : const Color(0xFF475569)),
+      color:
+          textColor ??
+          (isBold ? const Color(0xFF0F172A) : const Color(0xFF475569)),
     );
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2314,5 +3157,9 @@ class _CreateQuotationScreenState extends State<CreateQuotationScreen> {
     );
   }
 
-  static const TextStyle _tableLabelStyle = TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569));
+  static const TextStyle _tableLabelStyle = TextStyle(
+    fontSize: 11,
+    fontWeight: FontWeight.bold,
+    color: Color(0xFF475569),
+  );
 }

@@ -70,7 +70,9 @@ router.get('/:employeeName', async (req, res) => {
       `SELECT id, sender_name, recipient_name, message, created_at,
               is_seen, seen_at, is_favorite, is_archived
        FROM notifications
-       WHERE sender_name = ? OR recipient_name = ?
+       WHERE (sender_name = ? OR recipient_name = ?)
+         AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.sender_name)))
+         AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.recipient_name)))
        ORDER BY created_at DESC
        LIMIT ? OFFSET ?`,
       [employeeName, employeeName, limit, offset]
