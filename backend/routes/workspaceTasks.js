@@ -1280,7 +1280,7 @@ router.get('/team/chat', async (req, res) => {
     const [rows] = await db.query(
       `SELECT id, sender_name, message, created_at FROM workspace_client_chat
        WHERE LOWER(TRIM(client_name)) = LOWER(TRIM(?))
-         AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(workspace_client_chat.sender_name)))
+         AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name)) COLLATE utf8mb4_general_ci=LOWER(TRIM(workspace_client_chat.sender_name)))
        ORDER BY id DESC LIMIT 300`,
       [client],
     );
@@ -1387,7 +1387,7 @@ router.get('/team/groups', async (req, res) => {
       const [[last]] = await db.query(
         `SELECT id, sender_name, message, created_at FROM workspace_client_chat
          WHERE LOWER(TRIM(client_name)) = LOWER(TRIM(?))
-           AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(workspace_client_chat.sender_name)))
+           AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name)) COLLATE utf8mb4_general_ci=LOWER(TRIM(workspace_client_chat.sender_name)))
          ORDER BY id DESC LIMIT 1`,
         [client],
       );
@@ -1400,7 +1400,7 @@ router.get('/team/groups', async (req, res) => {
         `SELECT COUNT(*) AS n FROM workspace_client_chat
          WHERE LOWER(TRIM(client_name)) = LOWER(TRIM(?)) AND id > ?
            AND LOWER(TRIM(sender_name)) <> LOWER(TRIM(?))
-           AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(workspace_client_chat.sender_name)))`,
+           AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name)) COLLATE utf8mb4_general_ci=LOWER(TRIM(workspace_client_chat.sender_name)))`,
         [client, Number(seen?.last_seen_id) || 0, employee],
       );
       const team = await clientTeam(client);

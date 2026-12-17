@@ -168,7 +168,7 @@ router.get('/:employeeName', async (req, res) => {
         FROM chat_pins
         WHERE owner_name = ?
           AND pinned = 1
-          AND (is_group = 1 OR NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(chat_pins.target_name))))
+          AND (is_group = 1 OR NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name)) COLLATE utf8mb4_general_ci=LOWER(TRIM(chat_pins.target_name))))
         ORDER BY created_at DESC
         `,
         [employeeName]
@@ -196,8 +196,8 @@ router.get('/:employeeName', async (req, res) => {
         sender_name = ?
         OR recipient_name = ?
         OR is_group = 1)
-        AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.sender_name)))
-        AND (is_group = 1 OR NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.recipient_name))))
+        AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name)) COLLATE utf8mb4_general_ci=LOWER(TRIM(notifications.sender_name)))
+        AND (is_group = 1 OR NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name)) COLLATE utf8mb4_general_ci=LOWER(TRIM(notifications.recipient_name))))
       ORDER BY created_at DESC
       `,
       [employeeName, employeeName]
@@ -367,7 +367,7 @@ router.get('/:employeeName', async (req, res) => {
           AND sender_name != ?
           AND is_group = 0
           AND is_seen = 0
-          AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name))=LOWER(TRIM(notifications.sender_name)))
+          AND NOT EXISTS (SELECT 1 FROM employee_users u WHERE u.is_active=0 AND LOWER(TRIM(u.full_name)) COLLATE utf8mb4_general_ci=LOWER(TRIM(notifications.sender_name)))
         `,
         [employeeName, employeeName]
       );

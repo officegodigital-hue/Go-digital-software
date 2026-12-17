@@ -235,6 +235,37 @@ router.delete('/:id', async (req, res) => {
   }
 });
 
+// Register the fixed path before /:id so it is not treated as a row ID.
+// PUT /api/day-planner/working-hours — update total working seconds live
+router.put('/working-hours', async (req, res) => {
+  const { employeeName, date, totalWorkingSecs } = req.body;
+
+  if (!employeeName || !date) {
+    return res.status(400).json({ success: false, message: 'employeeName and date are required' });
+  }
+
+  try {
+    await db.query(
+      `UPDATE day_plan_rows
+       SET total_working_secs = ?
+       WHERE employee_name = ?
+       AND plan_date = ?`, // 🟢 Ingu iruntha 'AND is_submitted=1'-ai remove seithuvitten
+      [totalWorkingSecs || 0, employeeName, date]
+    );
+
+    workspaceTasks.invalidatePerformanceCache?.();
+    const io = req.app.get('io');
+    const payload = { type: 'DAY_PLAN_WORKING_TIME', employeeName, date };
+    io?.emit('day_planner_updated', payload);
+    io?.emit('performance_updated', payload);
+
+    return res.json({ success: true, message: 'Working hours updated successfully' });
+  } catch (err) {
+    console.error('PUT /day-planner/working-hours ERROR:', err.message);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // PUT /api/day-planner/:id — update/save an existing row
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
@@ -1077,38 +1108,6 @@ router.get('/total-working-hours/:employeeName', async (req, res) => {
     return res.json({ success: true, totalSeconds });
   } catch (err) {
     console.error('Error calculating total working hours:', err.message);
-    return res.status(500).json({ success: false, message: err.message });
-  }
-});
-// PUT /api/day-planner/working-hours — update total working seconds live
-// PUT /api/day-planner/working-hours — update total working seconds live
-// routes/day-planner.js
-// PUT /api/day-planner/working-hours
-router.put('/working-hours', async (req, res) => {
-  const { employeeName, date, totalWorkingSecs } = req.body;
-
-  if (!employeeName || !date) {
-    return res.status(400).json({ success: false, message: 'employeeName and date are required' });
-  }
-
-  try {
-    await db.query(
-      `UPDATE day_plan_rows
-       SET total_working_secs = ?
-       WHERE employee_name = ?
-       AND plan_date = ?`, // 🟢 Ingu iruntha 'AND is_submitted=1'-ai remove seithuvitten
-      [totalWorkingSecs || 0, employeeName, date]
-    );
-
-    workspaceTasks.invalidatePerformanceCache?.();
-    const io = req.app.get('io');
-    const payload = { type: 'DAY_PLAN_WORKING_TIME', employeeName, date };
-    io?.emit('day_planner_updated', payload);
-    io?.emit('performance_updated', payload);
-
-    return res.json({ success: true, message: 'Working hours updated successfully' });
-  } catch (err) {
-    console.error('PUT /day-planner/working-hours ERROR:', err.message);
     return res.status(500).json({ success: false, message: err.message });
   }
 });
