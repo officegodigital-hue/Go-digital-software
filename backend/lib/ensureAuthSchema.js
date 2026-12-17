@@ -54,7 +54,7 @@ async function ensureAuthSchema(db) {
     SELECT eu.id, ur.id
     FROM employee_users eu
     INNER JOIN user_roles ur
-      ON UPPER(TRIM(ur.role_name)) = UPPER(TRIM(eu.role))
+      ON UPPER(TRIM(ur.role_name)) COLLATE utf8mb4_general_ci = UPPER(TRIM(eu.role))
   `);
 
   await db.query(`CREATE TABLE IF NOT EXISTS role_sops (
