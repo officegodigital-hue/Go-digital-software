@@ -2307,7 +2307,22 @@ async function techDayWork(employee, day, from, to, end, now, today) {
   return { items, totalSecs, countedIntervals };
 }
 
+// Share only overlapping reads for the same employee and day; do not retain
+// completed results, so later requests see fresh task and attendance state.
+const pendingDayWork = new Map();
 async function dayWork(employee, day) {
+  const key = JSON.stringify([employee, day]);
+  if (pendingDayWork.has(key)) return pendingDayWork.get(key);
+  const request = computeDayWork(employee, day);
+  pendingDayWork.set(key, request);
+  try {
+    return await request;
+  } finally {
+    if (pendingDayWork.get(key) === request) pendingDayWork.delete(key);
+  }
+}
+
+async function computeDayWork(employee, day) {
   const now = new Date();
   const today = appDay(now);
   const bounds = appBounds(day);
@@ -3044,6 +3059,7 @@ const pendingPerformance = new Map();
 
 function invalidatePerformanceCache() {
   perfCache.clear();
+  pendingDayWork.clear();
 }
 
 const SCORE_WEIGHTS = [

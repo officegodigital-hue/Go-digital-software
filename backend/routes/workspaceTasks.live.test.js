@@ -15,8 +15,10 @@ test('workspace live-all and running share task data and account for meeting ove
     constructor(...args) { super(...(args.length ? args : [now])); }
     static now() { return now.getTime(); }
   }
+  let sheetQueries = 0;
   const db = {
     async query(sql) {
+      if (sql.includes('SELECT id, client_name, deliverable, source_assignment_id')) sheetQueries++;
       if (sql.includes('SELECT id FROM employee_users WHERE')) return [[{ id: 1 }]];
       if (sql.includes('FROM tech_task_sessions')) {
         return [[{ task_id: 7, title: 'Task', project_name: 'Project',
@@ -52,10 +54,12 @@ test('workspace live-all and running share task data and account for meeting ove
     return json;
   }
 
-  const day = await get('/live-all');
+  const [day, running] = await Promise.all([get('/live-all'), get('/running')]);
+  assert.equal(sheetQueries, 1);
   assert.equal(day.totalSecs, 10);
   assert.equal(day.data[0].title, 'Task');
-  const running = await get('/running');
   assert.equal(running.totalSecs, 10);
   assert.equal(running.running.task, 'Task');
+  await get('/running');
+  assert.equal(sheetQueries, 2); // completed results are not cached
 });
