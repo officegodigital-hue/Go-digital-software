@@ -428,7 +428,7 @@ class TechProjectsAdminScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AdminLayout(
-      pageTitle: 'Tech Projects',
+      pageTitle: 'Software Workspace',
       currentRoute: '/tech-projects',
       child: LayoutBuilder(
         builder: (context, c) {
@@ -637,7 +637,7 @@ class _ProjectsList extends StatelessWidget {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
-                                    admin ? 'Tech Projects' : 'Tech Workspace',
+                                    admin ? 'Software Workspace' : 'Tech Workspace',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(

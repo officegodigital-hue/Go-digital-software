@@ -4860,11 +4860,12 @@ class _ShareConfirmDialogState extends State<_ShareConfirmDialog> {
           child: const Text('CANCEL'),
         ),
         ElevatedButton.icon(
+          autofocus: true,
           style: ElevatedButton.styleFrom(
             backgroundColor: _kPrimary,
             foregroundColor: Colors.white,
           ),
-          onPressed: _saving || _checking || _onLeave || _error != null
+          onPressed: _saving || _checking || _onLeave
               ? null
               : _confirm,
           icon: _saving

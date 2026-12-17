@@ -731,6 +731,7 @@ class _WorkspaceMyTasksSectionState extends State<WorkspaceMyTasksSection> {
             child: const Text('Cancel'),
           ),
           FilledButton(
+            autofocus: true,
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('Complete'),
           ),
@@ -1101,7 +1102,7 @@ class _WorkspaceMyTasksSectionState extends State<WorkspaceMyTasksSection> {
     final state = _str(row['state']);
     final approved = state == 'APPROVED';
     final busy = _busy.contains(_asInt(row['id']));
-    final canAddSub = group['nested'] == true && !isSub && !approved;
+    final canAddSub = group['nested'] == true && !isSub;
     final rich = _isRichGroup(group);
     final direct = group['editable_content'] == true && !rich;
     final locked = approved || state == 'IN REVIEW';

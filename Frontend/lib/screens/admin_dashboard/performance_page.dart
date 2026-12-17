@@ -118,6 +118,7 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
   String? _detailError;
   Map<String, dynamic>? _detail;
   final Set<String> _openClients = {};
+  String _taskDetailFilter = 'overdue';
   bool _exporting = false;
 
   Timer? _autoRefresh;
@@ -1086,6 +1087,8 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
         const SizedBox(height: 14),
         _taskKpis(d, w),
         const SizedBox(height: 14),
+        _taskDetailsCard(d, mobile),
+        const SizedBox(height: 14),
         _timeCard(d, w),
         const SizedBox(height: 14),
         _trendCard(d),
@@ -1726,6 +1729,59 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
     );
   }
 
+  Widget _taskDetailsCard(Map<String, dynamic> d, bool mobile) {
+    final tasks = <Map<String, dynamic>>[];
+    for (final client in _l(d['clients'])) {
+      for (final task in _l(client['tasks'])) {
+        tasks.add({...task, 'clientName': client['clientName']});
+      }
+    }
+    bool matches(Map<String, dynamic> task) {
+      final additional = task['kind'] == 'ADDITIONAL_TASK';
+      final completed = task['statusGroup'] == 'completed';
+      switch (_taskDetailFilter) {
+        case 'overdue': return task['overdue'] == true;
+        case 'completed': return completed;
+        case 'additional': return additional;
+        case 'additional_completed': return additional && completed;
+        default: return true;
+      }
+    }
+    final visible = tasks.where(matches).toList();
+    const filters = <String, String>{
+      'overdue': 'Overdue',
+      'completed': 'Completed',
+      'additional': 'Additional tasks',
+      'additional_completed': 'Additional completed',
+      'all': 'All tasks',
+    };
+    return _card(
+      icon: Icons.fact_check_outlined,
+      title: 'Task details',
+      subtitle: 'Tasks in the selected period, including who assigned additional work',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            for (final entry in filters.entries)
+              ChoiceChip(
+                label: Text(entry.value),
+                selected: _taskDetailFilter == entry.key,
+                onSelected: (_) => setState(() => _taskDetailFilter = entry.key),
+              ),
+          ]),
+          if (visible.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text('No matching tasks in this period.', style: TextStyle(color: _P.muted)),
+            )
+          else
+            for (final task in visible) _taskRow(task, mobile),
+        ],
+      ),
+    );
+  }
+
   Widget _clientsCard(Map<String, dynamic> d, bool mobile) {
     final clients = _l(d['clients']);
     return _card(
@@ -1852,12 +1908,20 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
     final due = _s(t['due']);
     final durationRating = _s(t['performance'], '—');
     final completionTime = _s(t['completionDuration']);
+    final description = _s(t['description']);
+    final assignedBy = _s(t['assignedBy']);
+    final assignedTo = _s(t['assignedTo']);
 
     final info = Wrap(
       spacing: 6,
       runSpacing: 6,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (_s(t['clientName']).isNotEmpty) _badge('Client: ${_s(t['clientName'])}', _P.primary),
+        if (t['kind'] == 'ADDITIONAL_TASK') _badge('Additional task', _P.purple),
+        if (assignedTo.isNotEmpty) _badge('Assigned to: $assignedTo', _P.muted),
+        if (t['kind'] == 'ADDITIONAL_TASK')
+          _badge('Assigned by: ${assignedBy.isEmpty ? 'Not recorded' : assignedBy}', _P.muted),
         _badge(_s(t['statusLabel']), color),
         if (_n(t['secs']) > 0)
           _badge('${_s(t['duration'])} in period', _P.processing),
@@ -1865,7 +1929,7 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
           _badge('$completionTime to complete', _P.processing),
         if (due.isNotEmpty)
           _badge(
-            'Due ${DateFormat('dd/MM').format(DateTime.tryParse(due) ?? DateTime.now())}',
+            'Due ${DateTime.tryParse(due) == null ? due : DateFormat('dd/MM/yyyy').format(DateTime.parse(due))}',
             _P.muted,
           ),
         if (timing != '—') _badge(timing, timingColor),
@@ -1882,6 +1946,9 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
             _P.primary2,
           ),
         if (t['staleRunning'] == true) _badge('Left running', _P.rejected),
+        if (_s(t['completedAt']).isNotEmpty)
+          _badge('Completed: ${DateTime.tryParse(_s(t['completedAt'])) == null ? _s(t['completedAt']) : DateFormat('dd/MM/yyyy HH:mm').format(DateTime.parse(_s(t['completedAt'])).toLocal())}', _P.completed),
+        if (description.isNotEmpty) Text(description, style: const TextStyle(fontSize: 12, color: _P.text)),
       ],
     );
 

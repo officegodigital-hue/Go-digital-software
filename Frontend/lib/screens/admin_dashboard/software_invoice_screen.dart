@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:godigital_portal/services/authenticated_http.dart' as http;
 import 'package:intl/intl.dart';
+import '../../services/named_pdf_print.dart';
 import 'package:provider/provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -335,7 +336,9 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       final response = await http.Response.fromStream(await request.send());
       final body = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode >= 300) {
-        throw Exception(body['message']?.toString() ?? 'Could not upload SOP PDF.');
+        throw Exception(
+          body['message']?.toString() ?? 'Could not upload SOP PDF.',
+        );
       }
       final data = body['data'] as Map<String, dynamic>? ?? const {};
       if (!mounted) return;
@@ -345,13 +348,17 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('SOP PDF attached. It will be appended after the document pages.'),
+          content: Text(
+            'SOP PDF attached. It will be appended after the document pages.',
+          ),
         ),
       );
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+          SnackBar(
+            content: Text(error.toString().replaceFirst('Exception: ', '')),
+          ),
         );
       }
     } finally {
@@ -370,20 +377,46 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       http.MultipartFile.fromBytes(
         'basePdf',
         documentBytes,
-        filename: 'software-document.pdf',
+        filename: _documentPdfFileName(),
       ),
     );
     final response = await http.Response.fromStream(await request.send());
     if (response.statusCode >= 300) {
       try {
         final body = jsonDecode(response.body) as Map<String, dynamic>;
-        throw Exception(body['message']?.toString() ?? 'Could not append SOP PDF.');
+        throw Exception(
+          body['message']?.toString() ?? 'Could not append SOP PDF.',
+        );
       } catch (error) {
         if (error is Exception) rethrow;
         throw Exception('Could not append SOP PDF.');
       }
     }
     return response.bodyBytes;
+  }
+
+  String _documentPdfFileName() {
+    final rawClientName = _companyName.text.trim().isEmpty
+        ? _clientName.text.trim()
+        : _companyName.text.trim();
+    final clientName = rawClientName.isEmpty
+        ? 'client'
+        : rawClientName
+              .replaceAll(RegExp(r'[\\/:*?"<>|]+'), ' ')
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim()
+              .toLowerCase();
+
+    DateTime documentDate;
+    try {
+      documentDate = DateFormat('dd/MM/yyyy').parseStrict(_invoiceDate.text);
+    } catch (_) {
+      documentDate = DateTime.tryParse(_invoiceDate.text) ?? DateTime.now();
+    }
+
+    final documentType = widget.isQuotation ? 'quotation' : 'invoice';
+    final monthYear = DateFormat('MMM yyyy').format(documentDate).toLowerCase();
+    return '$clientName - $documentType - $monthYear.pdf';
   }
 
   Future<void> _generatePdf({bool print = false}) async {
@@ -403,7 +436,10 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         return result.isEmpty ? fallback : result;
       }
 
-      final pdf = pw.Document();
+      final documentFileName = _documentPdfFileName();
+      final pdf = pw.Document(
+        title: documentFileName.replaceFirst(RegExp(r'\.pdf$'), ''),
+      );
       final issuerName = _brandName;
       final logoData = await rootBundle.load(_brandLogoAsset);
       final brandLogo = pw.MemoryImage(logoData.buffer.asUint8List());
@@ -451,6 +487,24 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       String money(double value) =>
           NumberFormat('#,##,##0', 'en_IN').format(value.round());
 
+      final showTaxColumn = _lines.any(
+        (line) => _amount(line.taxPercent.text) > 0,
+      );
+      final showDiscountColumn = _lines.any((line) => _lineDiscount(line) > 0);
+      final scopeCharacterCount = _lines.fold<int>(
+        0,
+        (total, line) => total + line.pdfDescription.length,
+      );
+      final firstPageCharacterCount =
+          scopeCharacterCount + _notes.text.trim().length;
+      final compactFirstPage =
+          _lines.length > 2 || firstPageCharacterCount > 780;
+      final veryCompactFirstPage =
+          _lines.length > 3 || firstPageCharacterCount > 1320;
+      final scopeCellPadding = veryCompactFirstPage
+          ? 2.5
+          : (compactFirstPage ? 3.5 : 5.0);
+
       pw.Text text(
         String value, {
         double size = 9,
@@ -474,7 +528,7 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         double size = 8.5,
         int? maxLines,
       }) => pw.Padding(
-        padding: const pw.EdgeInsets.all(5),
+        padding: pw.EdgeInsets.all(scopeCellPadding),
         child: text(value, size: size, bold: bold, align: align),
       );
 
@@ -517,16 +571,16 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
               ),
             ],
           ),
-          pw.SizedBox(height: 12),
+          pw.SizedBox(height: compactFirstPage ? 6 : 12),
           pw.Align(
             alignment: pw.Alignment.centerLeft,
             child: pw.SizedBox(
               width: _brandCode == 'ZODOO' ? 185 : 155,
-              height: 68,
+              height: veryCompactFirstPage ? 44 : (compactFirstPage ? 54 : 68),
               child: pw.Image(brandLogo, fit: pw.BoxFit.contain),
             ),
           ),
-          pw.SizedBox(height: 10),
+          pw.SizedBox(height: compactFirstPage ? 4 : 10),
         ],
       );
 
@@ -570,8 +624,8 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
       );
 
       pw.Widget seal() => pw.SizedBox(
-        width: 76,
-        height: 76,
+        width: veryCompactFirstPage ? 52 : (compactFirstPage ? 60 : 76),
+        height: veryCompactFirstPage ? 52 : (compactFirstPage ? 60 : 76),
         child: _brandCode == 'ZODOO'
             ? pw.Image(zodoooSeal!, fit: pw.BoxFit.contain)
             : pw.Image(goDigitalSeal, fit: pw.BoxFit.contain),
@@ -639,25 +693,27 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         ],
       );
 
-      const quotationTextSize = 10.0;
-      const quotationHeaderSize = 9.4;
+      final quotationTextSize = veryCompactFirstPage
+          ? 7.8
+          : (compactFirstPage ? 8.8 : 10.0);
+      final quotationHeaderSize = veryCompactFirstPage
+          ? 7.2
+          : (compactFirstPage ? 8.2 : 9.4);
       double scopeTextSize(String description) {
-        if (description.length > 900) return 7.6;
-        if (description.length > 650) return 8.2;
-        if (description.length > 420) return 9.0;
-        return quotationTextSize;
+        final baseSize = description.length > 900
+            ? 7.6
+            : description.length > 650
+            ? 8.2
+            : description.length > 420
+            ? 9.0
+            : quotationTextSize;
+        if (veryCompactFirstPage && baseSize > 7.6) return baseSize - 1.0;
+        if (compactFirstPage && baseSize > 8.2) return baseSize - 0.5;
+        return baseSize;
       }
 
-      final showTaxColumn = _lines.any(
-        (line) => _amount(line.taxPercent.text) > 0,
-      );
-      final showDiscountColumn = _lines.any((line) => _lineDiscount(line) > 0);
-      final scopeCharacterCount = _lines.fold<int>(
-        0,
-        (total, line) => total + line.pdfDescription.length,
-      );
       final shortScope = _lines.length == 1 && scopeCharacterCount < 270;
-      final scopeRowHeight = shortScope ? 88.0 : null;
+      final scopeRowHeight = shortScope && !compactFirstPage ? 88.0 : null;
       final scopeColumnWidths = {
         0: const pw.FixedColumnWidth(34),
         1: const pw.FlexColumnWidth(4.1),
@@ -673,16 +729,13 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         ),
       };
 
-      pw.Widget scopeDescriptionCell(
-        _SoftwareLine line,
-        String description,
-      ) {
+      pw.Widget scopeDescriptionCell(_SoftwareLine line, String description) {
         final featureSize = scopeTextSize(description) > 7.3
             ? scopeTextSize(description) - 0.3
             : scopeTextSize(description);
         return pw.Container(
           height: scopeRowHeight,
-          padding: const pw.EdgeInsets.all(5),
+          padding: pw.EdgeInsets.all(scopeCellPadding),
           child: pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             mainAxisAlignment: pw.MainAxisAlignment.start,
@@ -692,7 +745,8 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
                 bold: true,
                 size: scopeTextSize(description),
               ),
-              if (line.scopePoints.isNotEmpty) pw.SizedBox(height: 2),
+              if (line.scopePoints.isNotEmpty)
+                pw.SizedBox(height: compactFirstPage ? 1 : 2),
               ...List<pw.Widget>.generate(
                 line.scopePoints.length,
                 (index) => text(
@@ -868,37 +922,43 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
             pw.TableRow(
               children: [
                 pw.Container(
-                  height: 40,
+                  height: veryCompactFirstPage
+                      ? 30
+                      : (compactFirstPage ? 34 : 40),
                   alignment: pw.Alignment.center,
-                  padding: const pw.EdgeInsets.all(5),
+                  padding: pw.EdgeInsets.all(scopeCellPadding),
                   child: text(
-                  issuerName,
-                  bold: true,
-                  align: pw.TextAlign.center,
-                  size: 9.2,
-                ),
+                    issuerName,
+                    bold: true,
+                    align: pw.TextAlign.center,
+                    size: quotationHeaderSize,
+                  ),
                 ),
                 pw.Container(
-                  height: 40,
+                  height: veryCompactFirstPage
+                      ? 30
+                      : (compactFirstPage ? 34 : 40),
                   alignment: pw.Alignment.center,
-                  padding: const pw.EdgeInsets.all(5),
+                  padding: pw.EdgeInsets.all(scopeCellPadding),
                   child: text(
-                  '$documentLabel No.\n$_documentNumber',
-                  bold: true,
-                  align: pw.TextAlign.center,
-                  size: 8.9,
-                ),
+                    '$documentLabel No.\n$_documentNumber',
+                    bold: true,
+                    align: pw.TextAlign.center,
+                    size: quotationHeaderSize,
+                  ),
                 ),
                 pw.Container(
-                  height: 40,
+                  height: veryCompactFirstPage
+                      ? 30
+                      : (compactFirstPage ? 34 : 40),
                   alignment: pw.Alignment.center,
-                  padding: const pw.EdgeInsets.all(5),
+                  padding: pw.EdgeInsets.all(scopeCellPadding),
                   child: text(
-                  '$documentLabel Date\n${clean(_invoiceDate.text)}',
-                  bold: true,
-                  align: pw.TextAlign.center,
-                  size: 8.9,
-                ),
+                    '$documentLabel Date\n${clean(_invoiceDate.text)}',
+                    bold: true,
+                    align: pw.TextAlign.center,
+                    size: quotationHeaderSize,
+                  ),
                 ),
               ],
             ),
@@ -920,11 +980,22 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
                 pw.TableRow(
                   children: [
                     pw.Padding(
-                      padding: const pw.EdgeInsets.fromLTRB(7, 6, 7, 6),
+                      padding: pw.EdgeInsets.fromLTRB(
+                        7,
+                        compactFirstPage ? 3 : 6,
+                        7,
+                        compactFirstPage ? 3 : 6,
+                      ),
                       child: pw.Column(
                         crossAxisAlignment: pw.CrossAxisAlignment.start,
                         children: [
-                          text('TO:', size: 8.8, bold: true),
+                          text(
+                            'TO:',
+                            size: veryCompactFirstPage
+                                ? 7.2
+                                : (compactFirstPage ? 8 : 8.8),
+                            bold: true,
+                          ),
                           pw.Padding(
                             padding: const pw.EdgeInsets.only(left: 18),
                             child: text(
@@ -936,7 +1007,9 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
                                 if (_address.text.trim().isNotEmpty)
                                   _address.text.trim(),
                               ].join(', '),
-                              size: 9.4,
+                              size: veryCompactFirstPage
+                                  ? 7.6
+                                  : (compactFirstPage ? 8.5 : 9.4),
                               bold: true,
                             ),
                           ),
@@ -948,12 +1021,16 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
               ],
             ),
             scopeTable(),
-              pw.SizedBox(height: 7),
-            text('Note:', size: 9.3, bold: true),
-            pw.SizedBox(height: 3),
+            pw.SizedBox(height: compactFirstPage ? 3 : 7),
+            text(
+              'Note:',
+              size: veryCompactFirstPage ? 7.2 : (compactFirstPage ? 8 : 9.3),
+              bold: true,
+            ),
+            pw.SizedBox(height: compactFirstPage ? 1 : 3),
             text(
               clean(_notes.text, 'GST is 0% unless entered for a scope line.'),
-              size: 8.7,
+              size: veryCompactFirstPage ? 7 : (compactFirstPage ? 7.8 : 8.7),
             ),
           ],
         ),
@@ -963,15 +1040,14 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
-            pw.Align(
-              alignment: pw.Alignment.centerRight,
-              child: seal(),
-            ),
+            pw.Align(alignment: pw.Alignment.centerRight, child: seal()),
             pw.SizedBox(height: 2),
             pw.Text(
               'BANK ACCOUNT DETAILS:',
               style: pw.TextStyle(
-                fontSize: 10.4,
+                fontSize: veryCompactFirstPage
+                    ? 8.2
+                    : (compactFirstPage ? 9.2 : 10.4),
                 fontWeight: pw.FontWeight.bold,
                 decoration: pw.TextDecoration.underline,
               ),
@@ -979,7 +1055,7 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
             pw.SizedBox(height: 3),
             text(
               'NAME: $bankAccountName, BANK: $bankName, A/C NO. $bankAccount, BRANCH: $branch, IFSC: $ifsc',
-              size: 8.2,
+              size: veryCompactFirstPage ? 6.8 : (compactFirstPage ? 7.5 : 8.2),
               bold: true,
               color: brandColor,
             ),
@@ -995,7 +1071,8 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         0,
         (total, term) => total + term.length,
       );
-      final denseTerms = printableTerms.length > 11 || termsCharacterCount > 1400;
+      final denseTerms =
+          printableTerms.length > 11 || termsCharacterCount > 1400;
       final veryDenseTerms =
           printableTerms.length > 14 || termsCharacterCount > 1850;
       final termsTextSize = veryDenseTerms
@@ -1063,12 +1140,12 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               header(),
-              pw.SizedBox(height: 8),
+              pw.SizedBox(height: compactFirstPage ? 4 : 8),
               quotationSummary(),
               quotationRecipientAndScope(),
               pw.Spacer(),
               quotationBankAndSeal(),
-              pw.SizedBox(height: 10),
+              pw.SizedBox(height: compactFirstPage ? 4 : 10),
               footer(),
             ],
           ),
@@ -1220,7 +1297,11 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
                         children: [
                           pw.TableRow(
                             children: [
-                              cell('TERM', bold: true, align: pw.TextAlign.center),
+                              cell(
+                                'TERM',
+                                bold: true,
+                                align: pw.TextAlign.center,
+                              ),
                               cell(
                                 'DESCRIPTION',
                                 bold: true,
@@ -1231,7 +1312,11 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
                                 bold: true,
                                 align: pw.TextAlign.center,
                               ),
-                              cell('AMOUNT', bold: true, align: pw.TextAlign.center),
+                              cell(
+                                'AMOUNT',
+                                bold: true,
+                                align: pw.TextAlign.center,
+                              ),
                             ],
                           ),
                           ...paymentRows,
@@ -1290,11 +1375,10 @@ class _SoftwareInvoiceScreenState extends State<SoftwareInvoiceScreen> {
         );
       }
 
-      final filename =
-          'Software_${widget.isQuotation ? 'quotation' : 'invoice'}_$_documentNumber.pdf';
+      final filename = documentFileName;
       final bytes = await _appendSopPdf(await pdf.save());
       if (print) {
-        await Printing.layoutPdf(onLayout: (_) async => bytes, name: filename);
+        await printNamedPdf(onLayout: (_) async => bytes, name: filename);
       } else {
         await Printing.sharePdf(bytes: bytes, filename: filename);
       }

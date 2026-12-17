@@ -335,7 +335,7 @@ class _AdminDayPlannerScreenState extends State<AdminDayPlannerScreen> {
   @override
   Widget build(BuildContext context) {
     return AdminLayout(
-      pageTitle: "Day Planner Monitoring",
+      pageTitle: "Daily Task Completion",
       currentRoute: "/daily-planner",
       onSearch: (query) {
         setState(() {
@@ -363,7 +363,15 @@ class _AdminDayPlannerScreenState extends State<AdminDayPlannerScreen> {
                           )
                         : (isMobile
                               ? _buildEmployeeMobileCardList()
-                              : _buildEmployeeStatusTable()),
+                              : SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: SizedBox(
+                                    width: constraints.maxWidth < 1120
+                                        ? 1120
+                                        : constraints.maxWidth,
+                                    child: _buildEmployeeStatusTable(),
+                                  ),
+                                )),
                   );
                 },
               ),
@@ -441,7 +449,7 @@ class _AdminDayPlannerScreenState extends State<AdminDayPlannerScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Day Planner Command Center',
+                      'Daily Task Completion',
                       style: TextStyle(
                         fontSize: isMobile ? 18 : 24,
                         fontWeight: FontWeight.w900,

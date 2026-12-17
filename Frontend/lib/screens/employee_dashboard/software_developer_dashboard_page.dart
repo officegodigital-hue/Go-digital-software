@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:godigital_portal/widgets/employee_performance.dart';
 import 'package:godigital_portal/services/authenticated_http.dart' as http;
 import 'package:godigital_portal/services/auth_service.dart';
 import 'package:godigital_portal/services/socket_auth.dart';
@@ -298,6 +299,8 @@ class _SoftwareDeveloperDashboardPageState
                   'Your assigned clients, software projects and weekly delivery queue — in one place.',
                   style: TextStyle(color: Colors.white.withValues(alpha: .86), fontSize: 12.5, height: 1.35),
                 ),
+                const SizedBox(height: 10),
+                const EmployeePerformanceButton(),
               ],
             );
             final refresh = OutlinedButton.icon(

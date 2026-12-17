@@ -33,6 +33,9 @@ dependencies:
     sdk: flutter
   url_launcher: ^6.3.1
   image_picker: ^1.1.2
+  # Converts uploads into an OCR-ready image locally. It is intentionally not
+  # used to impose a file-size limit.
+  image: ^4.3.0
 
 
   # The following adds the Cupertino Icons font to your application.
@@ -139,6 +142,7 @@ flutter:
     - assets/branding/user/
     - assets/branding/go_digital_logo.png
     - assets/branding/software/
+    - assets/branding/software/godigital_invoice_logo.png
     - assets/branding/software/zodooo_seal.png
     - assets/report_providers/
 
