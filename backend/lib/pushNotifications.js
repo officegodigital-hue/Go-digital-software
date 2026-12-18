@@ -143,6 +143,7 @@ function isDuplicate(recipient, sender, body) {
  * @param {{title:string, body:string, data?:object, sender?:string}} msg
  */
 async function sendToEmployees(names, { title, body, data = {}, sender = '' }) {
+  if (process.env.GD_STAGING === '1') return;
   const m = fcm();
   if (!m) return;
   const people = names.filter((n) => key(n) && key(n) !== key(sender))
@@ -345,6 +346,7 @@ function attachIo(io) {
 // ── Watch the notifications table (task / review / planner alerts) ──────────
 let watcher = null;
 function startNotificationWatcher(intervalMs = 5000) {
+  if (process.env.GD_STAGING === '1') return;
   if (watcher) return;
   let lastId = null;
   const tick = async () => {

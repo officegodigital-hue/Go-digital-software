@@ -7,6 +7,16 @@ const http    = require('http');
 const path = require('path');
 const { Server } = require("socket.io");
 const cron = require('node-cron');
+const staging = process.env.GD_STAGING === '1';
+if (staging) {
+  if (!process.env.DB_HOST || !process.env.DB_SSL_CA_PATH || !process.env.GD_STAGING_DB_NAME || process.env.DB_NAME !== process.env.GD_STAGING_DB_NAME) {
+    throw new Error('Staging requires an explicit remote DB_HOST, DB_SSL_CA_PATH and matching GD_STAGING_DB_NAME');
+  }
+  if (['localhost', '127.0.0.1', '::1'].includes(process.env.DB_HOST.toLowerCase())) {
+    throw new Error('Staging cannot use a local database');
+  }
+}
+const schedule = (...args) => staging ? null : cron.schedule(...args);
 const db = require('./config/db');
 const { reportPlatforms, payloadPlatforms } = require('./lib/reportPlatforms');
 
@@ -90,18 +100,18 @@ const { ensureAuthSchema } = require('./lib/ensureAuthSchema');
 
 // At 12:01 AM IST, mark only the preceding eligible working day absent.
 // The job is idempotent, and startup reconciliation covers a missed run.
-cron.schedule('1 0 * * *', async () => {
+schedule('1 0 * * *', async () => {
   try { console.log('Auto-absence result:', await runAutoAbsence()); }
   catch (error) { console.error('Auto-absence job failed:', error.message); }
 }, { timezone: 'Asia/Kolkata' });
 // Do not start reconciliation until MySQL is reachable. This avoids a noisy
 // query failure during a transient database restart or network delay.
-db.checkDatabaseConnection()
+if (!staging) db.checkDatabaseConnection()
   .then(() => runAutoAbsence())
   .then((result) => console.log('Auto-absence reconciliation:', result))
   .catch((error) => console.error('Auto-absence reconciliation deferred:', error.message));
 
-cron.schedule('5 9 * * *', () => {
+schedule('5 9 * * *', () => {
   sendReportDeadlineReminders().catch((error) =>
     console.error('Report deadline reminder job failed:', error.message));
 }, { timezone: 'Asia/Kolkata' });
@@ -109,7 +119,7 @@ cron.schedule('5 9 * * *', () => {
 // Report drafts are retained; automatic age-based deletion is disabled.
 
 // Auto-checkout: every minute, check open sessions for out-of-radius or no-GPS situations
-cron.schedule('* * * * *', async () => {
+schedule('* * * * *', async () => {
   try {
     const result = await runAutoCheckout();
     if (result.checked > 0) console.log(`Auto-checkout: ${result.checked} session(s) closed on ${result.today}`);
@@ -119,7 +129,7 @@ cron.schedule('* * * * *', async () => {
 }, { timezone: 'Asia/Kolkata' });
 
 // End-of-day auto-close: at 11:59 PM IST, close any session still open
-cron.schedule('59 23 * * *', async () => {
+schedule('59 23 * * *', async () => {
   try {
     const result = await runEndOfDayClose();
     if (result.closed > 0) console.log(`End-of-day close: ${result.closed} session(s) closed on ${result.today}`);
@@ -130,7 +140,7 @@ cron.schedule('59 23 * * *', async () => {
 
 
 // Run every day at midnight (00:00) to check expired tasks and auto-create next cycle once per deadline
-cron.schedule('0 0 * * *', async () => {
+schedule('0 0 * * *', async () => {
   console.log('Running Daily Task Auto-Rollover & Next Cycle Check...');
   try {
     const [expiredTasks] = await db.query(`
@@ -280,6 +290,9 @@ const { ensureClientRepositoryTables } = require('./lib/ensureClientRepositoryTa
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
+// Fail closed until all route-triggered outbound integrations are isolated.
+// The root health check remains available; staging is not ready for UI tests.
+if (staging) app.use('/api', (_req, res) => res.status(503).json({ success: false, message: 'Staging API isolation is incomplete' }));
 const employeeAttendanceApp = createEmployeeAttendanceApp({
   pool: db,
   jwtSecret: authRoutes.JWT_SECRET,
@@ -290,7 +303,7 @@ const employeeAttendanceApp = createEmployeeAttendanceApp({
 // On the first day of each month, create a pending payroll snapshot for every
 // active employee with an effective compensation record. Payment remains an
 // explicit admin action.
-cron.schedule('15 0 1 * *', async () => {
+schedule('15 0 1 * *', async () => {
   try {
     const [year, month] = attendancePolicy.todayIstDate().split('-').map(Number);
     const result = await generatePayrollRun(year, month, attendancePolicy.todayIstDate());
@@ -310,6 +323,7 @@ const io = new Server(server, {
 });
 
 io.use(async (socket, next) => {
+  if (staging) return next(new Error('Staging socket access is disabled'));
   try {
     const token = socket.handshake.auth?.token;
     const user = require('jsonwebtoken').verify(token, require('./routes/auth').JWT_SECRET);
@@ -323,14 +337,14 @@ io.use(async (socket, next) => {
 });
 app.set('io', io);
 const { runReminders } = require('./jobs/attendance-chat');
-cron.schedule('* * * * *', () => runReminders(io));
+schedule('* * * * *', () => runReminders(io));
 
 // Meeting tracking: keep organizer-started sessions running until the organizer ends them.
 const { runMeetingScheduler } = require('./jobs/meeting-scheduler');
-cron.schedule('*/5 * * * * *', () => runMeetingScheduler(io));
-runMeetingScheduler(io);
+schedule('*/5 * * * * *', () => runMeetingScheduler(io));
+if (!staging) runMeetingScheduler(io);
 
-push.attachIo(io); // chat + group socket messages also go to phones as push
+if (!staging) push.attachIo(io); // chat + group socket messages also go to phones as push
 
 io.on('connection', (socket) => {
   console.log(`A user connected: ${socket.id}`);
@@ -355,7 +369,7 @@ app.use(express.json({ limit: Infinity }));
 app.use(express.urlencoded({ extended: true, limit: Infinity }));
 
 // Duplicate `const db` removed from here!
-require('./jobs/day-planner-reminders')(db);
+if (!staging) require('./jobs/day-planner-reminders')(db);
 
 app.use(
   '/uploads',
@@ -390,15 +404,15 @@ app.use('/api/timings', timingRoutes);
 app.use('/api/clients', clientRoutes);
 app.use('/api/bdop-clients', bdopClientRoutes);
 // Incremental poll; the service skips safely until both integration variables are set.
-cron.schedule('*/10 * * * *', () => {
+schedule('*/10 * * * *', () => {
   syncBdopClients().catch((error) => console.error(`BDOP client sync failed; will retry next poll: ${error.message}`));
 });
 // HMAC events are enabled only when staging/production secrets are supplied.
 const deliverBdopOutbox = () => deliverBdopEvents({ baseUrl: process.env.BDOP_HMAC_BASE_URL, keyId: process.env.BDOP_HMAC_EVENT_KEY_ID, secret: process.env.BDOP_HMAC_EVENT_SECRET })
   .catch(() => console.error('BDOP event delivery failed; will retry.'));
-if (process.env.BDOP_HMAC_BASE_URL && process.env.BDOP_HMAC_EVENT_KEY_ID && process.env.BDOP_HMAC_EVENT_SECRET) {
+if (!staging && process.env.BDOP_HMAC_BASE_URL && process.env.BDOP_HMAC_EVENT_KEY_ID && process.env.BDOP_HMAC_EVENT_SECRET) {
   deliverBdopOutbox();
-  cron.schedule('* * * * *', deliverBdopOutbox);
+  schedule('* * * * *', deliverBdopOutbox);
 }
 app.use('/api/credentials', credentialRoutes);
 // Client credential history
@@ -502,9 +516,13 @@ server.on('error', (error) => {
   process.exitCode = 1;
 });
 
-server.listen(PORT, async () => {
+server.listen(PORT, staging ? '127.0.0.1' : undefined, async () => {
   console.log(`GoDigital API running at http://localhost:${PORT}`);
   console.log('Socket.io server is active and running');
+  if (staging) {
+    console.log('Staging: background jobs and startup initialization disabled');
+    return;
+  }
   // Each startup step runs independently: a failure in one (e.g. payroll
   // generation hitting unexpected data on the server) must NOT skip the
   // steps after it. Previously a single try/catch meant one early failure

@@ -43,6 +43,14 @@
 
 const mysql = require('mysql2/promise');
 require('dotenv').config();
+const fs = require('fs');
+
+// An explicitly configured CA enables certificate and hostname verification.
+// Leave existing local database connections unchanged when no CA is supplied.
+const sslCaPath = process.env.DB_SSL_CA_PATH;
+const ssl = sslCaPath
+  ? { ca: fs.readFileSync(sslCaPath, 'utf8'), rejectUnauthorized: true, verifyIdentity: true }
+  : undefined;
 
 const pool = mysql.createPool({
   host: process.env.DB_HOST || 'localhost',
@@ -50,6 +58,7 @@ const pool = mysql.createPool({
   user: process.env.DB_USER || 'root',
   password: process.env.DB_PASSWORD || '',
   database: process.env.DB_NAME || 'godigital_db',
+  ...(ssl ? { ssl } : {}),
 
   waitForConnections: true,
   connectionLimit: 25,
@@ -70,6 +79,7 @@ const requestedPacketBytes = Math.min(
 );
 
 async function configureReportPacket(connection) {
+  if (process.env.GD_STAGING === '1') return false;
   try {
     const [rows] = await connection.query("SHOW GLOBAL VARIABLES LIKE 'max_allowed_packet'");
     const current = Number(rows[0]?.Value || rows[0]?.value || 0);
