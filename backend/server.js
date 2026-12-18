@@ -290,6 +290,24 @@ const { ensureClientRepositoryTables } = require('./lib/ensureClientRepositoryTa
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
+// A read-only probe allows verifying the actual pooled TLS connection without
+// enabling application routes that may send messages or alter uploaded files.
+if (staging) app.get('/api/staging/database', async (_req, res) => {
+  let connection;
+  try {
+    connection = await db.getConnection();
+    const [[info]] = await connection.query('SELECT DATABASE() AS database_name, VERSION() AS server_version');
+    const [status] = await connection.query("SHOW SESSION STATUS LIKE 'Ssl_cipher'");
+    const cipher = status[0]?.Value || '';
+    if (!cipher) return res.status(503).json({ success: false, message: 'Database connection is not encrypted' });
+    return res.json({ success: true, database: info.database_name, version: info.server_version, tls: true });
+  } catch (error) {
+    console.error('Staging database probe failed:', error.message);
+    return res.status(503).json({ success: false, message: 'Database connection failed' });
+  } finally {
+    connection?.release();
+  }
+});
 // Fail closed until all route-triggered outbound integrations are isolated.
 // The root health check remains available; staging is not ready for UI tests.
 if (staging) app.use('/api', (_req, res) => res.status(503).json({ success: false, message: 'Staging API isolation is incomplete' }));
