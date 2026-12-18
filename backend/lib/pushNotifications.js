@@ -43,6 +43,7 @@ const soundModeOf = (v) => (String(v || '').toLowerCase() === 'phone' ? 'phone' 
 let messaging = null;
 let initTried = false;
 function fcm() {
+  if (process.env.GD_STAGING === '1') return null;
   if (initTried) return messaging;
   initTried = true;
   try {

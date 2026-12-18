@@ -61,6 +61,7 @@ function suggestionFor(label, metrics, dashboardText = '') {
 }
 
 async function aiSuggestedPlan(providers) {
+  if (process.env.GD_STAGING === '1') return null;
   const apiKey = String(process.env.OPENAI_API_KEY || '').trim();
   if (!apiKey) return null;
   const providerLines = providers.map(({ spec, metrics, dashboardText }) =>

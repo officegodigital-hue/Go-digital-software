@@ -214,6 +214,7 @@ function roundCoord(value) {
 }
 
 async function reverseGeocode(latitude, longitude) {
+  if (process.env.GD_STAGING === '1') return null;
   const key = roundCoord(latitude) + ',' + roundCoord(longitude);
   const cached = geocodeCache.get(key);
   if (cached && cached.expiresAt > Date.now()) {
@@ -353,6 +354,7 @@ function rawRouteSummary(points) {
 }
 
 async function roadRoute(points, cacheKey) {
+  if (process.env.GD_STAGING === '1') return null;
   if (points.length < 2) return null;
 
   const cached = routeCache.get(cacheKey);

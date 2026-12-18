@@ -199,6 +199,7 @@ function extractProviderMetrics(text, provider) {
 // replace a reliable OCR reading. When no report AI key is configured, the
 // normal local/Cloud OCR workflow remains unchanged.
 async function enrichMetricsWithAi(metrics, text, provider) {
+  if (process.env.GD_STAGING === '1') return { metrics, usedAi: false };
   const apiKey = String(process.env.OPENAI_API_KEY || '').trim();
   const cleanText = String(text || '').trim();
   const enabled = String(process.env.OPENAI_REPORT_IMAGE_ANALYSIS || '')
@@ -479,7 +480,7 @@ async function analyzeDashboardImages(images, providerOverride, activeProviders,
   const logos = [];
 
   let usedVision = false;
-  if (visionKey) {
+  if (visionKey && process.env.GD_STAGING !== '1') {
     try {
       const response = await axios.post(
         `${visionUrl}?key=${encodeURIComponent(visionKey)}`,
